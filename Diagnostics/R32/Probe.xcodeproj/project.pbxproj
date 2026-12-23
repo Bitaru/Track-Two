@@ -1,0 +1,65 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+		A00000000000000000000001 = {isa = PBXBuildFile; fileRef = A00000000000000000000002; };
+		A00000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Probe.swift; sourceTree = "<group>"; };
+		A00000000000000000000003 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Probe.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A00000000000000000000004 = {isa = PBXGroup; children = (A00000000000000000000002, A00000000000000000000005, ); sourceTree = "<group>"; };
+		A00000000000000000000005 = {isa = PBXGroup; children = (A00000000000000000000003, ); name = Products; sourceTree = "<group>"; };
+		A00000000000000000000006 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (A00000000000000000000001, ); runOnlyForDeploymentPostprocessing = 0; };
+		A00000000000000000000007 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A00000000000000000000008 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		A00000000000000000000009 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A0000000000000000000000D;
+			buildPhases = (A00000000000000000000006, A00000000000000000000007, A00000000000000000000008, );
+			buildRules = ();
+			dependencies = ();
+			name = Probe;
+			productName = Probe;
+			productReference = A00000000000000000000003;
+			productType = "com.apple.product-type.application";
+		};
+		A0000000000000000000000A = {
+			isa = PBXProject;
+			attributes = {BuildIndependentTargetsInParallel = 1; LastUpgradeCheck = 2600; };
+			buildConfigurationList = A0000000000000000000000C;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (en, Base, );
+			mainGroup = A00000000000000000000004;
+			productRefGroup = A00000000000000000000005;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (A00000000000000000000009, );
+		};
+		A0000000000000000000000B = {isa = XCBuildConfiguration; buildSettings = {}; name = Debug; };
+		A0000000000000000000000C = {isa = XCConfigurationList; buildConfigurations = (A0000000000000000000000B, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+		A0000000000000000000000D = {isa = XCConfigurationList; buildConfigurations = (A0000000000000000000000E, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+		A0000000000000000000000E = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				ARCHS = arm64;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				PRODUCT_BUNDLE_IDENTIFIER = local.intercom.r25.ipad;
+				PRODUCT_NAME = Probe;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = iphoneos;
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 2;
+			};
+			name = Debug;
+		};
+	};
+	rootObject = A0000000000000000000000A;
+}

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>local.intercom.lab</string>
+    <key>CFBundleExecutable</key><string>intercom-lab</string>
+    <key>CFBundleName</key><string>Track Two</string>
+    <key>CFBundleDisplayName</key><string>Track Two</string>
+    <key>CFBundleIconFile</key><string>Intercom.icns</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>LSMinimumSystemVersion</key><string>13.0</string>
+    <key>LSUIElement</key><true/>
+    <key>NSMicrophoneUsageDescription</key><string>Track Two uses both headset microphones so each listener can hear the other person. You can listen without Conversation.</string>
+    <key>NSAudioCaptureUsageDescription</key><string>Track Two shares Mac audio with both selected headphones. This can include calls and alerts.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key><string>Track Two uses Bluetooth to recover your selected headphones when their audio is on another device.</string>
+</dict>
+</plist>

@@ -1,0 +1,54 @@
+# Local briefs, agent instructions and design originals
+/*.md
+/docs/
+/.agents/
+/track_two_design_handoff_*/
+/Staggered white tracks on blue-1.png
+
+# SwiftPM, Xcode and editor state
+.build/
+.swiftpm/
+.cache/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.xcresult/
+.DS_Store
+
+# Device selections, evidence and recordings
+/.local/
+/.artifacts/
+/config/*.json
+!/config/lab.example.json
+*.pklg
+*.log
+*.jsonl
+*.m4a
+*.wav
+*.caf
+*.aiff
+*.pcm
+*.crash
+*.ips
+/tmp/
+*.tmp
+
+# Build products and local signing material
+/build/
+/dist/
+*.app/
+*.dSYM/
+*.xcarchive/
+*.dmg
+*.pkg
+*.zip
+.env
+.env.*
+*.key
+*.pem
+*.p8
+*.p12
+*.cer
+*.mobileprovision
+*.provisionprofile
+*.mobileconfig

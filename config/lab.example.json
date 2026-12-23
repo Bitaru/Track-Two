@@ -1,0 +1,5 @@
+{
+  "schemaVersion": 1,
+  "a": { "inputUID": "A-input", "outputUID": "A-output" },
+  "b": { "inputUID": "B-input", "outputUID": "B-output" }
+}

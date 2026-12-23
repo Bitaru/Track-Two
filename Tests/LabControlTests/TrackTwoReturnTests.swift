@@ -1,0 +1,90 @@
+import Foundation
+import Testing
+@testable import LabControl
+
+@Test func t61DirectLaunchRequiresVisibleIdleValidPair() {
+    #expect(TrackTwoLaunchPolicy.openDirectly(mode: .idle, visible: true, valid: true))
+    #expect(!TrackTwoLaunchPolicy.openDirectly(mode: .idle, visible: false, valid: true))
+    #expect(!TrackTwoLaunchPolicy.openDirectly(mode: .idle, visible: true, valid: false))
+    #expect(!TrackTwoLaunchPolicy.openDirectly(mode: .blocked, visible: true, valid: true))
+    #expect(!TrackTwoLaunchPolicy.openDirectly(mode: .retry, visible: true, valid: true))
+    #expect(!TrackTwoLaunchPolicy.openDirectly(mode: .uncertain, visible: true, valid: true))
+}
+
+@Test func t60TrackTwoQuitWinsBeforeAndAfterRequestCreation() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let early = TrackTwoCancellation()
+    early.cancel()
+    #expect(throws: CancellationError.self) { try early.arm(directory: directory) }
+    let store = try RunStore.create(directory: directory, command: "permission", selectionJSON: nil,
+                                    inventory: nil, build: Data("build".utf8), durationSeconds: 1)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let running = TrackTwoCancellation()
+    try running.arm(directory: directory)
+    running.cancel()
+    running.cancel()
+    let data = try Data(contentsOf: directory.appendingPathComponent("cancel.json"))
+    let token = try JSONDecoder().decode(Cancellation.self, from: data)
+    #expect(token.runID == store.request.runID && token.token == store.request.token)
+}
+
+@Test func t60TrackTwoReturnRespectsDismissalAndUnconfirmedShutdown() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let store = try RunStore.create(directory: directory, command: "permission", selectionJSON: nil,
+                                    inventory: nil, build: Data("build".utf8), durationSeconds: 1)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    func returned(_ outcome: RunOutcome, _ reason: String, _ exit: TrackTwoSession.Exit?,
+                  visible: Bool = false, started: Bool = true) -> TrackTwoReturn {
+        let result = RunResult(request: store.request, requestHash: store.manifest.requestHash,
+                               complete: true, outcome: outcome, limitations: [reason])
+        let receipt = TrackTwoReceipt(runID: result.runID, visible: visible, started: started, exit: exit)
+        return TrackTwoReturn(result: result, receipt: receipt)
+    }
+    let sleeping = returned(.cancelled, "Cancelled", .sleep, visible: true)
+    #expect(sleeping.mode == .resume && !sleeping.present && !sleeping.notice)
+    let normal = returned(.passed, "Finished", nil)
+    #expect(normal.mode == .stopped && !normal.notice && !normal.present)
+    let lost = returned(.failed, ListeningSelection.Feedback.reconnect, nil)
+    #expect(lost.mode == .interrupted && !lost.present && lost.notice)
+    let quit = returned(.cancelled, "Cancelled", .quit)
+    #expect(quit.exit == .quit && !quit.notice)
+    let blocked = returned(.pending, ListeningSelection.Feedback.bluetoothPermission, nil,
+                           visible: true, started: false)
+    #expect(blocked.present && !blocked.notice && blocked.mode == .blocked)
+    let active = returned(.pending, ListeningSelection.Feedback.bluetoothPermission, nil, started: true)
+    #expect(active.mode == .interrupted && active.notice)
+    #expect(blocked.message == ListeningSelection.Feedback.bluetoothPermission)
+    let unsafe = returned(.error, Controller.listenReleaseFailure, .changePair)
+    #expect(unsafe.mode == .uncertain && unsafe.exit == nil && unsafe.notice)
+    let idle = returned(.timedOut, ListeningSelection.Feedback.startTimeout, nil, visible: true, started: false)
+    #expect(idle.mode == .retry && idle.present && !idle.notice)
+    #expect(idle.message == ListeningSelection.Feedback.startTimeoutRecovery)
+    let hidden = returned(.timedOut, ListeningSelection.Feedback.startTimeout, nil, started: false)
+    #expect(!hidden.present && !hidden.notice)
+}
+
+@Test func t61HandoffRequiresCleanUnstartedValidReceipt() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let store = try RunStore.create(directory: directory, command: "permission", selectionJSON: nil,
+                                    inventory: nil, build: Data("build".utf8), durationSeconds: 1)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let replacement = Data("""
+    {"schemaVersion":1,
+     "a":{"inputUID":"AA-BB-CC-00-00-01:input","outputUID":"AA-BB-CC-00-00-01:output"},
+     "b":{"inputUID":"AA-BB-CC-00-00-02:input","outputUID":"AA-BB-CC-00-00-02:output"}}
+    """.utf8)
+    #expect(TrackTwoPair(replacement) != nil)
+    func status(_ outcome: RunOutcome, started: Bool, data: Data?, reason: String = "Cancelled") -> TrackTwoReturn {
+        let result = RunResult(request: store.request, requestHash: store.manifest.requestHash,
+                               complete: true, outcome: outcome, limitations: [reason])
+        let receipt = TrackTwoReceipt(runID: result.runID, visible: true, started: started,
+                                      exit: .changePair, replacement: data)
+        return TrackTwoReturn(result: result, receipt: receipt)
+    }
+    #expect(status(.cancelled, started: false, data: replacement).exit == .changePair)
+    #expect(status(.cancelled, started: true, data: replacement).exit == nil)
+    #expect(status(.cancelled, started: false, data: nil).exit == nil)
+    #expect(status(.cancelled, started: false, data: Data("bad".utf8)).mode == .blocked)
+    let unsafe = status(.error, started: false, data: replacement, reason: Controller.listenReleaseFailure)
+    #expect(unsafe.exit == nil && unsafe.mode == .uncertain)
+}

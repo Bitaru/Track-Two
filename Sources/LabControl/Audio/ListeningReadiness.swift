@@ -154,6 +154,7 @@ struct ListeningReadiness {
             throw IndependentCapture.Problem.unavailable("Invalid readiness clock")
         }
         var poll = Poll(start: start)
+        let freshRequired = binding.routes.sharedOutput?.requiresPairValidation == true
         var nextHeartbeat = start
         while true {
             if cancelled() { throw IndependentCapture.Problem.cancelled }
@@ -166,12 +167,12 @@ struct ListeningReadiness {
             }
             let current = Reading(identities: identities, defaults: binding.routes.initialDefaults, snapshot: snapshot,
                                   sharedOutput: binding.routes.sharedOutput != nil)
-            let releaseReady = poll.baseline == nil && releaseCredit.map {
+            let releaseReady = !freshRequired && poll.baseline == nil && releaseCredit.map {
                 start >= $0.time && time >= start && time - $0.time <= Self.maxGap &&
                     snapshot == $0.baseline && (binding.routes.sharedOutput != nil) == $0.shared
             } == true
             let credit: Double? = releaseReady ? time - Self.stable :
-                (reading == current && start >= last && time - last <= Self.maxGap
+                (!freshRequired && reading == current && start >= last && time - last <= Self.maxGap
                     ? max(since, start - Self.stable) : nil)
             let ready = try poll.observe(current, at: time, credit: credit)
             if cancelled() { throw IndependentCapture.Problem.cancelled }

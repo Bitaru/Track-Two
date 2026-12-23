@@ -1,5 +1,6 @@
 # Local briefs, agent instructions and design originals
 /*.md
+!/README.md
 /docs/
 /.agents/
 /track_two_design_handoff_*/

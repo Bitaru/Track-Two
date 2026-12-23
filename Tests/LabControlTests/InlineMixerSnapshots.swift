@@ -44,7 +44,8 @@ import Testing
             defer { defaults.removePersistentDomain(forName: suite) }
             let model = ListeningModel(nameA: setup.firstChoice?.name ?? "Alex",
                                        nameB: setup.secondChoice?.name ?? "Sam", microphoneStatus: .authorized,
-                                       defaults: defaults, macAudioAvailable: true, diagnostics: false)
+                                       defaults: defaults, macAudioAvailable: true,
+                                       maximumDuration: .standalone, diagnostics: false)
             model.openSettings = { Issue.record("Unexpected settings action while rendering") }
             try t60SaveListeningSnapshot(model, setup: setup, appearance: appearance,
                                          url: output.appendingPathComponent("listening-inline-\(name)-\(suffix).png"))

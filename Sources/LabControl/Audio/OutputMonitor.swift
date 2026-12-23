@@ -64,7 +64,6 @@ final class OutputMonitor: VoiceTransport {
                 try routes.playback?.stage("readiness")
             }
             try waitForReadiness()
-            _ = try inspect()
             try warmup(mode: mode)
             try handoff(body)
         } catch let failure as SilentEventError {
@@ -119,40 +118,24 @@ final class OutputMonitor: VoiceTransport {
             let (shared, credit) = releaseHandoff ?? (nil, nil)
             releaseHandoff = nil
             transport.routes.sharedOutput = shared
-            baseline = try options.readiness.wait(
+            let validatePair = shared?.requiresPairValidation == true
+            if validatePair { try transport.routes.playbackValidateEndpoints() }
+            let ready = try options.readiness.wait(
                 binding: (transport.routes, transport.endpoints),
                 now: transport.now, sleep: transport.sleep,
                 cancelled: { self.cancelled?() == true }, event: emit,
                 releaseCredit: credit, credited: { self.fastSwitch = true })
+            if validatePair {
+                try transport.routes.playbackValidateEndpoints()
+                _ = try inspect()
+            }
+            baseline = ready
+            if !validatePair { _ = try inspect() }
         } else {
             try transport.isolation.wait(
                 now: transport.now, sleep: transport.sleep,
                 cancelled: { self.cancelled?() == true }, event: emit)
-        }
-    }
-    private func handoff(_ body: (any VoiceTransport) throws -> Void) throws {
-        inputs?.endWarmup()
-        var handedOff = false
-        do {
-            try stage(recovery ? "monitoring" : "routing")
-            try transport.routes.playback?.stage("active")
-            try check()
-            if transport.routes.playback != nil {
-                _ = try inspect()
-                try check()
-            }
-            handedOff = true
-            try body(self)
-            try poll(forceInspection: true)
-        } catch let failure as SilentEventError {
-            throw failure
-        } catch IndependentCapture.Problem.cancelled {
-            throw IndependentCapture.Problem.cancelled
-        } catch is VoiceTransportFailure {
-            throw VoiceTransportFailure()
-        } catch {
-            if !handedOff && transport.routes.playback != nil { throw error }
-            throw VoiceBodyFailure(underlying: error)
+            _ = try inspect()
         }
     }
     func emit(_ kind: String, _ detail: String) throws {
@@ -310,6 +293,7 @@ extension OutputMonitor {
 
     func cleanup(retireDisconnectedRoutes: Bool, checkpoint: (RecoveryStopPhase) -> Void = { _ in }) {
         stopStreams(checkpoint: checkpoint)
+        if listening { reportTeardownContext() }
         if !localStopSucceeded { recovered = false }
         if recovery {
             report("recoveryStop", localStopSucceeded ? "succeeded" : "failed")

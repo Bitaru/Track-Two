@@ -137,7 +137,9 @@ public final class RunStore {
     }
 
     static func validDuration(_ duration: Double, command: String) -> Bool {
-        guard duration.isFinite, duration > 0, duration <= 3600 else { return false }
+        guard duration.isFinite, duration > 0 else { return false }
+        if command == "listen" { return ListeningDuration(rawValue: duration) != nil }
+        guard duration <= 3600 else { return false }
         if RecoveryScenario(command: command) != nil { return duration == RecoveryScenario.duration }
         if command.hasPrefix("recovery") { return false }
         if VoiceEvidence.supports(command) { return VoiceEvidence.validDuration(duration, command: command) }
@@ -148,7 +150,6 @@ public final class RunStore {
         if SilentEvidence.order(command: command) != nil { return duration == SilentEvidence.duration }
         if command.hasPrefix("silent-playback") { return false }
         switch command {
-        case "listen": return ListeningDuration(rawValue: duration) != nil
         case "probe": return duration >= 60
         case "bluetooth-authorize": return duration == 1
         case "aacp-channel", "aacp-connected", "connect-b",

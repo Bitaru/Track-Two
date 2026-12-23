@@ -167,7 +167,9 @@ struct MacAudioSession {
         if callbacks.cancelled() { throw IndependentCapture.Problem.cancelled }
         try authorize()
         try inspect(capture)
-        let patch = try VoicePatch(routes: transport.routes, limitSeconds: duration.rawValue + 3)
+        // At +500 ppm a three-hour output clock consumes 5.4 extra seconds of frames.
+        let frameBudget = duration.rawValue + max(3, ceil(duration.rawValue * 0.0005) + 1)
+        let patch = try VoicePatch(routes: transport.routes, limitSeconds: frameBudget)
         defer { lab_mac_audio_stop(capture.receiver); patch.select(.silent) }
         guard lab_mac_audio_bind(capture.receiver, patch.bToA.handle, patch.aToB.handle, capture.rate) == 1 else {
             throw MacAudioCaptureError.unavailable("bind receiver", 0)

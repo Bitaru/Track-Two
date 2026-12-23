@@ -2,6 +2,23 @@ import Darwin
 import Foundation
 import LabControl
 
+let args = Array(CommandLine.arguments.dropFirst())
+#if TRACK_TWO_BETA
+if args.count == 2 && args[0] == "--worker" {
+    do {
+        exit(try Worker.run(requestPath: args[1]))
+    } catch {
+        FileHandle.standardError.write(Data("Worker failed: \(error)\n".utf8))
+        exit(5)
+    }
+}
+if args.isEmpty && Bundle.main.bundleIdentifier == Controller.expectedBundleIdentifier
+    && Bundle.main.bundleURL.pathExtension == "app" {
+    exit(ListeningCommand.launch())
+}
+FileHandle.standardError.write(Data("Invalid launch arguments\n".utf8))
+exit(4)
+#else
 let usage =
     "Usage: intercom-lab devices --json [--config FILE] | "
     + "doctor --json [--run-dir ABS] [--duration SECONDS] | permission --json [--run-dir ABS] | "
@@ -55,7 +72,6 @@ let usage =
     + "acoustic-analysis --recording ABS --direction ab|ba --series pilot|measure --start SECONDS "
     + "[--channel 0|1] [--distances-cm P,M,O] | "
     + "report --run-dir ABS --format json|markdown"
-let args = Array(CommandLine.arguments.dropFirst())
 if args == ["--help"] {
     print(usage)
     exit(0)
@@ -117,7 +133,7 @@ func fail(_ message: String, _ code: Int32) -> Never {
     exit(code)
 }
 
-if args.isEmpty && Bundle.main.bundleIdentifier == "local.intercom.lab"
+if args.isEmpty && Bundle.main.bundleIdentifier == Controller.expectedBundleIdentifier
     && Bundle.main.bundleURL.pathExtension == "app" {
     exit(ListeningCommand.launch())
 }
@@ -975,3 +991,4 @@ do {
 } catch {
     fail("Inventory failed: \(error)", 5)
 }
+#endif

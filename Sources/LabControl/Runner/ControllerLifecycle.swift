@@ -2,6 +2,12 @@ import AppKit
 import Foundation
 
 extension Controller {
+    #if TRACK_TWO_BETA
+    public static let expectedBundleIdentifier = "com.bitaru.tracktwo"
+    #else
+    public static let expectedBundleIdentifier = "local.intercom.lab"
+    #endif
+
     enum Client {
         case laboratory
         case trackTwo(TrackTwoCancellation)
@@ -20,6 +26,8 @@ extension Controller {
                 case .trackTwo: "0"
                 }
                 config.environment = [ListeningSelection.diagnosticsKey: diagnostics]
+            } else if store.request.command == "bluetooth-authorize", case .trackTwo = self {
+                config.environment = [ListeningSelection.diagnosticsKey: "0"]
             }
             return config
         }
@@ -29,9 +37,9 @@ extension Controller {
         let expected = canonicalBundle.appendingPathComponent("Contents/MacOS/intercom-lab")
             .standardizedFileURL.resolvingSymlinksInPath()
         guard canonicalBundle.pathExtension.lowercased() == "app",
-              identifier == "local.intercom.lab",
+              identifier == expectedBundleIdentifier,
               let metadata = Bundle(url: canonicalBundle),
-              metadata.bundleIdentifier == "local.intercom.lab",
+              metadata.bundleIdentifier == expectedBundleIdentifier,
               metadata.object(forInfoDictionaryKey: "CFBundleExecutable") as? String == "intercom-lab",
               expected.path == canonicalBundle.path + "/Contents/MacOS/intercom-lab",
               executable?.standardizedFileURL.resolvingSymlinksInPath().path == expected.path,

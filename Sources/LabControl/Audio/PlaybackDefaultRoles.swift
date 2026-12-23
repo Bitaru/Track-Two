@@ -41,7 +41,7 @@ extension SilentRoutes {
             throw Blocked.deviceChanged
         }
         for (index, endpoint) in endpoints.enumerated() {
-            guard try !playbackHidden(endpoint.deviceID) else {
+            guard !probe.isBuiltIn(endpoint.deviceID), try !playbackHidden(endpoint.deviceID) else {
                 routeFailure = "identity"
                 throw Blocked.deviceChanged
             }

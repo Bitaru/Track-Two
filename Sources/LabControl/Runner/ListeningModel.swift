@@ -93,10 +93,13 @@ struct ListeningChoice: Sendable {
         self.microphoneStatus = microphoneStatus
         self.macAudioAvailable = macAudioAvailable
         self.diagnostics = diagnostics
-        let limit = diagnostics ? maximumDuration : .trial
+        let limit = diagnostics
+            ? (maximumDuration.rawValue <= ListeningDuration.thirtyMinutes.rawValue ? maximumDuration : .thirtyMinutes)
+            : (maximumDuration == .standalone ? .standalone : .trial)
         self.maximumDuration = limit
         self.allowedDurations = ListeningDuration.allCases.filter { $0.rawValue <= limit.rawValue }
         self.source = diagnostics && !macAudioAvailable ? .sample : .macAudio
+        self.storedDuration = diagnostics ? .trial : limit
         self.defaults = defaults
         let prefix = pairKey.map { "listening.pair.\($0)." } ?? "listening."
         self.gainPrefix = prefix

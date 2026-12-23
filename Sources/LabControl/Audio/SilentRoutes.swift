@@ -20,6 +20,7 @@ final class SilentRoutes {
     var observeAlertFallback: ((AudioDefaults) throws -> Void)?
     var defaultFailure: String?
     var routeFailure: String?
+    private(set) var releaseFailureIndex: Int?
     private var bridgeWindow: BridgeWindow?
     private var previous: Snapshot?
     private var started = [false, false, false, false]
@@ -277,11 +278,9 @@ extension SilentRoutes {
         let expected = [baseline.aInput, baseline.bInput, baseline.aOutput, baseline.bOutput]
         var busy: [Bool] = []
         for (index, endpoint) in endpoints.enumerated() {
+            releaseFailureIndex = index
             let value = try observe(endpoint, index < 2)
-            guard value.alive else {
-                routeFailure = "disconnected"
-                throw Blocked.deviceChanged
-            }
+            guard value.alive else { routeFailure = "disconnected"; throw Blocked.deviceChanged }
             guard value.uid == endpoint.uid, value.transport == endpoint.transport else {
                 routeFailure = "identity"
                 throw Blocked.deviceChanged
@@ -298,6 +297,7 @@ extension SilentRoutes {
             }
             busy.append(value.busy)
         }
+        releaseFailureIndex = nil
         return busy
     }
 

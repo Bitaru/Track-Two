@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import LabControl
 
+#if !TRACK_TWO_BETA
 enum AcousticCommand {
     static func run(_ args: [String]) -> Never {
         let analysis = args[0] == "acoustic-analysis"
@@ -71,3 +72,4 @@ enum AcousticCommand {
         } catch { fail("Invalid acoustic recording or arguments", 4) }
     }
 }
+#endif

@@ -63,6 +63,76 @@ import Testing
     #expect(!hidden.present && !hidden.notice)
 }
 
+@Test func t62UnsafeWorkerResultsRequireAttentionAndNeverReopen() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let selection = Data("""
+    {"schemaVersion":1,"a":{"inputUID":"11-22-33-44-55-66:input","outputUID":"11-22-33-44-55-66:output"},
+    "b":{"inputUID":"AA-BB-CC-DD-EE-FF:input","outputUID":"AA-BB-CC-DD-EE-FF:output"}}
+    """.utf8)
+    let store = try RunStore.create(directory: directory, command: "listen", selectionJSON: selection,
+                                    inventory: nil, build: Data("build".utf8), durationSeconds: 30)
+    for outcome in [RunOutcome.cancelled, .timedOut, .error] {
+        let missing = Controller.missingResult(store: store, outcome: outcome)
+        let status = TrackTwoReturn(result: missing, receipt: nil)
+        #expect(missing.outcome == .error)
+        #expect(status.mode == .uncertain && status.notice && !status.present && status.exit == nil)
+        #expect(status.message == Controller.listenReleaseFailure)
+        #expect(!TrackTwoLaunchPolicy.openDirectly(mode: status.mode, visible: true, valid: true))
+    }
+    for outcome in [RunOutcome.passed, .cancelled, .failed] {
+        let result = RunResult(request: store.request, requestHash: store.manifest.requestHash,
+                               complete: true, outcome: outcome,
+                               limitations: [ListeningSelection.Feedback.startTimeout,
+                                             ListeningSelection.Feedback.releaseWarning])
+        let classified = Controller.classifiedResult(result, store: store, stopOutcome: .timedOut,
+                                                     deadlineExpired: true)
+        let receipt = TrackTwoReceipt(runID: result.runID, visible: false, started: true, exit: .stop)
+        let status = TrackTwoReturn(result: classified, receipt: receipt)
+        #expect(classified.outcome == (outcome == .failed ? .failed : .error))
+        #expect(status.mode == .uncertain && status.notice && !status.present && status.exit == nil)
+        #expect(status.message == ListeningSelection.Feedback.releaseRecovery)
+        #expect(!TrackTwoLaunchPolicy.openDirectly(mode: status.mode, visible: true, valid: true))
+    }
+}
+
+@Test func t62InterruptionAndPermissionLossRequireExplicitRestart() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let selection = Data("""
+    {"schemaVersion":1,"a":{"inputUID":"11-22-33-44-55-66:input","outputUID":"11-22-33-44-55-66:output"},
+    "b":{"inputUID":"AA-BB-CC-DD-EE-FF:input","outputUID":"AA-BB-CC-DD-EE-FF:output"}}
+    """.utf8)
+    let store = try RunStore.create(directory: directory, command: "listen", selectionJSON: selection,
+                                    inventory: nil, build: Data("build".utf8), durationSeconds: 30)
+    struct Case {
+        let outcome: RunOutcome
+        let reason: String
+        let exit: TrackTwoSession.Exit?
+        let expected: TrackTwoHome.Mode
+        let notice: Bool
+    }
+    let cases: [Case] = [
+        .init(outcome: .failed, reason: ListeningSelection.Feedback.reconnect,
+              exit: nil, expected: .interrupted, notice: true),
+        .init(outcome: .pending, reason: ListeningSelection.Feedback.audioPermission,
+              exit: nil, expected: .interrupted, notice: true),
+        .init(outcome: .cancelled, reason: "Cancelled", exit: .permissionLost, expected: .interrupted, notice: true),
+        .init(outcome: .cancelled, reason: "Cancelled", exit: .stop, expected: .stopped, notice: false)
+    ]
+    for scenario in cases {
+        let result = RunResult(request: store.request, requestHash: store.manifest.requestHash,
+                               complete: true, outcome: scenario.outcome, limitations: [scenario.reason])
+        let receipt = TrackTwoReceipt(runID: result.runID, visible: false, started: true, exit: scenario.exit)
+        let status = TrackTwoReturn(result: result, receipt: receipt)
+        #expect(status.mode == scenario.expected && status.notice == scenario.notice && !status.present)
+        #expect(!TrackTwoLaunchPolicy.openDirectly(mode: status.mode, visible: true, valid: true))
+        if scenario.exit == .permissionLost {
+            #expect(status.message == ListeningSelection.Feedback.microphonePermission)
+        }
+    }
+}
+
 @Test func t61HandoffRequiresCleanUnstartedValidReceipt() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let store = try RunStore.create(directory: directory, command: "permission", selectionJSON: nil,

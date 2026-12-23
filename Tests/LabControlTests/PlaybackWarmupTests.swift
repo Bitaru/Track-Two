@@ -141,6 +141,29 @@ private final class PlaybackWarmupFixture {
     #expect(fixture.bridge.silent.sinks.allSatisfy { !$0.running && $0.stops == 1 })
 }
 
+@Test func t62PlaybackActiveMatchedMoveKeepsBothSinksUntilStop() throws {
+    for fromA in [true, false] {
+        let fixture = PlaybackWarmupFixture(output: fromA ? 12 : 13)
+        fixture.defaults = AudioDefaults(input: fromA ? 10 : 11, output: fromA ? 12 : 13, systemOutput: 12)
+        let result = try fixture.transport().runListening(
+            options: fixture.options, event: fixture.record, cancelled: { false }, body: { transport in
+                fixture.defaults = AudioDefaults(input: fromA ? 11 : 10, output: fromA ? 13 : 12,
+                                                 systemOutput: 12)
+                try transport.poll()
+                transport.sleep(0.6)
+                try transport.poll()
+                #expect(fixture.bridge.silent.sinks.allSatisfy { $0.running })
+            })
+        #expect(result.issue == nil && result.recovered)
+        #expect(fixture.starts.count == 2)
+        #expect(fixture.bridge.silent.sinks.allSatisfy { !$0.running && $0.stops == 1 })
+        let text = fixture.events.map(\.1).joined(separator: " ")
+        #expect(text.contains("stage=active status=accepted"))
+        #expect(!text.contains("out-a") && !text.contains("out-b"))
+        #expect(!text.contains(SimulatedAdapter.firstUID) && !text.contains(SimulatedAdapter.secondUID))
+    }
+}
+
 @Test func t60PlaybackWarmupRejectsActiveDriftAndKeepsClipStrict() throws {
     for active in [false, true] {
         let fixture = PlaybackWarmupFixture()

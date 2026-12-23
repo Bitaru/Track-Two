@@ -146,7 +146,8 @@ public enum Worker {
             executable: Bundle.main.executableURL)
         let directory = URL(fileURLWithPath: requestPath).deletingLastPathComponent()
         let request = try JSONDecoder().decode(RunRequest.self, from: Data(contentsOf: URL(fileURLWithPath: requestPath)))
-        let remaining = max(0, request.deadline.timeIntervalSinceNow)
+        let remaining = try admissionRemaining(request, diagnostics: ProcessInfo.processInfo.environment[
+            ListeningSelection.diagnosticsKey], now: Date())
         let deadline = ProcessInfo.processInfo.systemUptime + remaining
         alarm(UInt32(max(1, ceil(remaining))))
         let manifest = try JSONDecoder().decode(RunManifest.self, from: Data(contentsOf: directory.appendingPathComponent("manifest.json")))
@@ -170,6 +171,34 @@ public enum Worker {
             encoder.outputFormatting = [.sortedKeys]
             return try encoder.encode(snapshot)
         }, collectPermission: permission)
+    }
+
+    static func admissionRemaining(_ request: RunRequest, diagnostics: String?, now: Date) throws -> TimeInterval {
+        #if TRACK_TWO_BETA
+        guard diagnostics == "0" else { throw RunContractError.invalidIdentity }
+        switch request.command {
+        case "listen":
+            guard request.durationSeconds == ListeningDuration.standalone.rawValue else {
+                throw RunContractError.invalidDuration
+            }
+        case "bluetooth-authorize":
+            guard request.selectionJSON == nil else { throw RunContractError.invalidIdentity }
+            guard request.durationSeconds == 1 else { throw RunContractError.invalidDuration }
+        default:
+            throw RunContractError.invalidIdentity
+        }
+        #endif
+        let remaining = request.deadline.timeIntervalSince(now)
+        guard remaining.isFinite, remaining <= Double(UInt32.max) else {
+            throw RunContractError.invalidDuration
+        }
+        #if TRACK_TWO_BETA
+        let maximumRemaining = request.command == "listen" ? ListeningDuration.standalone.rawValue + 150 : 61
+        guard remaining <= maximumRemaining else {
+            throw RunContractError.invalidDuration
+        }
+        #endif
+        return max(0, remaining)
     }
 
     private static func guardRecoveryLease(_ release: inout (() -> Void)?, fence: RecoveryShutdownFence) {

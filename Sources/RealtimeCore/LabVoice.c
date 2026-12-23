@@ -99,7 +99,7 @@ static int valid_rate(double rate) {
 
 LabVoice *lab_voice_create(double input_rate, double output_rate, double limit_seconds) {
     if (!valid_rate(input_rate) || !valid_rate(output_rate) || !isfinite(limit_seconds) || limit_seconds <= 0 ||
-        limit_seconds > 3600 || limit_seconds * output_rate < 1)
+        limit_seconds > 10807 || limit_seconds * output_rate < 1)
         return NULL;
     uint32_t capacity = (uint32_t)ceil(input_rate * 0.12) + 2;
     LabVoice *v = calloc(1, sizeof(*v) + (size_t)capacity * sizeof(VoiceSlot));

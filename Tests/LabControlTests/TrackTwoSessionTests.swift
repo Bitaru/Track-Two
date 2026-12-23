@@ -125,6 +125,48 @@ private func t61PairDevices(_ address: String, _ id: UInt32) -> [Endpoint] {
     #expect(session.next(afterCleanRelease: true, at: 399, allowed: true) == nil)
 }
 
+#if TRACK_TWO_BETA
+@Test func t62MovieRepeatedModeChangesKeepFirstDeadline() {
+    var session = TrackTwoSession()
+    session.started(at: 100, duration: .movie)
+    let deadline = 100 + ListeningDuration.movie.rawValue
+    var current = false
+    for time in [101.0, 500.0, deadline - 1, deadline - 0.001] {
+        let next = !current
+        let accepted = session.request(next, current: current, allowed: true)
+        let change = session.next(afterCleanRelease: true, at: time, allowed: true)
+        #expect(accepted)
+        #expect(change == next)
+        session.started(at: time, duration: .movie)
+        #expect(session.end == deadline)
+        current = next
+    }
+    let acceptedAtEnd = session.request(!current, current: current, allowed: true)
+    let changeAtEnd = session.next(afterCleanRelease: true, at: deadline, allowed: true)
+    #expect(acceptedAtEnd)
+    #expect(changeAtEnd == nil)
+    #expect(session.end == deadline)
+}
+
+@Test func t62MovieSleepAndStopCancelPendingChangesNearDeadline() {
+    for reason in [TrackTwoSession.Exit.sleep, .stop] {
+        for time in [10_799.999, 10_800.0, 10_800.001] {
+            var session = TrackTwoSession()
+            session.started(at: 0, duration: .movie)
+            let accepted = session.request(true, current: false, allowed: true)
+            #expect(accepted)
+            session.stop(reason)
+            let change = session.next(afterCleanRelease: true, at: time, allowed: true)
+            #expect(change == nil)
+            session.started(at: time, duration: .movie)
+            #expect(session.end == 10_800 && session.exit == reason)
+            let lateRequest = session.request(true, current: false, allowed: true)
+            #expect(!lateRequest)
+        }
+    }
+}
+#endif
+
 @Test func t60TrackTwoRejectsUnsafeReleaseAndRevokedPermission() {
     var session = TrackTwoSession()
     let beforeStart = session.request(true, current: false, allowed: true)
@@ -161,7 +203,7 @@ private func t61PairDevices(_ address: String, _ id: UInt32) -> [Endpoint] {
     }
 }
 
-@Test @MainActor func t60SessionControlsAndHandoffKeepMuteSeparateFromConversation() {
+@Test @MainActor func t60SessionControlsAndHandoffKeepMuteSeparateFromConversation() throws {
     let model = ListeningModel(nameA: "A", nameB: "B", microphoneStatus: .authorized, macAudioAvailable: true)
     let handoff = ListeningPlayback.Handoff<Int>(mix: model.mix)
     model.playbackChanged = { mix, stopped in handoff.publish(mix: mix, stopped: stopped) }
@@ -189,8 +231,23 @@ private func t61PairDevices(_ address: String, _ id: UInt32) -> [Endpoint] {
     #expect(!handoff.mix().muted && !handoff.stopped())
     model.setMuted(true)
     #expect(model.approved?.conversation == false && handoff.mix().muted)
+
+    handoff.markStarted(conversation: false, duration: .trial)
+    #expect(handoff.requestMode(true, current: false))
+    var events: [(String, String)] = []
+    let record: (String, String) -> Void = { events.append(($0, $1)) }
+    try handoff.forwardEvent("teardownContext", "trigger=cancelled localStop=false", event: record)
+    try handoff.forwardEvent("other", "unchanged", event: record)
+    #expect(events[0].0 == "teardownContext")
+    #expect(events[0].1 == "trigger=cancelled localStop=false modeChangeQueued=true")
+    #expect(events[1].0 == "other" && events[1].1 == "unchanged")
+    #expect(handoff.switching())
+
     model.stop()
     #expect(handoff.stopped() && model.approved == nil)
+    try handoff.forwardEvent("teardownContext", "trigger=cancelled localStop=true", event: record)
+    #expect(events[2].1 == "trigger=cancelled localStop=true modeChangeQueued=false")
+    #expect(!handoff.switching())
     model.reconfigure(ListeningChoice(source: .macAudio, conversation: true))
     #expect(model.approved == nil && !model.conversation && handoff.mix().muted)
     model.setMuted(false)

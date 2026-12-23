@@ -8,8 +8,24 @@ final class PlaybackDefaults {
     private var window: Window?
     private var lastReported: AudioDefaults
     private var reportedBaseline = false
+    private var activeBaseline: [ActiveRoute]?
+    private var activeMove: Window?
+    private var activeMoveUsed = false
+    private var releaseMoveEligible = true
+    private var releaseMoveObservation: AudioDefaults?
+    private var releaseMoveTarget: AudioDefaults?
     private(set) var observedDrift = false
     private(set) var committed: AudioDefaults
+
+    var matchedReleaseMove: Bool {
+        releaseMoveEligible && releaseMoveTarget == committed && releaseMoveTarget != nil
+            && window == nil && activeMove == nil
+    }
+
+    private struct ActiveRoute: Equatable {
+        let format: SilentRoutes.Format
+        let busy: Bool
+    }
 
     private struct Window {
         let started: Double
@@ -26,11 +42,22 @@ final class PlaybackDefaults {
         lastReported = routes.initialDefaults
     }
 
+    private func invalidatingOnFailure(_ operation: () throws -> Void) throws {
+        do {
+            try operation()
+        } catch {
+            releaseMoveEligible = false
+            throw error
+        }
+    }
+
     func begin(destinationA: Bool) throws {
-        try stage(destinationA ? "prepareA" : "prepareB")
-        let time = now()
-        guard time.isFinite else { try fail("timeout") }
-        window = Window(started: time, since: time)
+        try invalidatingOnFailure {
+            try stage(destinationA ? "prepareA" : "prepareB")
+            let time = now()
+            guard time.isFinite else { try fail("timeout") }
+            window = Window(started: time, since: time)
+        }
     }
 
     var ready: Bool {
@@ -39,6 +66,10 @@ final class PlaybackDefaults {
     }
 
     func finish() throws {
+        try invalidatingOnFailure { try finishWindow() }
+    }
+
+    private func finishWindow() throws {
         guard window != nil else { return }
         try routes.checkReleaseDefaults()
         guard let current = window, ready, let candidate = current.candidate, let observed = current.observed else {
@@ -65,9 +96,18 @@ final class PlaybackDefaults {
     }
 
     func stage(_ name: String) throws {
-        phase = name
+        try invalidatingOnFailure { try performStage(name) }
+    }
+
+    private func performStage(_ name: String) throws {
+        if name != "active" { phase = name }
         try event("playbackStage", name)
         try routes.checkReleaseDefaults()
+        if name == "active" {
+            activeBaseline = try activeRoutes()
+            try routes.checkReleaseDefaults()
+            phase = name
+        }
         guard !reportedBaseline else { return }
         let endpoints = routes.endpoints
         let input = role(committed.input, endpoints[0].deviceID, endpoints[1].deviceID)
@@ -79,12 +119,33 @@ final class PlaybackDefaults {
     }
 
     func endWarmup() {
+        if window != nil || activeMove != nil { releaseMoveEligible = false }
         window = nil
         phase = "cleanup"
     }
 
     func check(_ value: AudioDefaults) throws {
+        trackReleaseMove(value)
+        try invalidatingOnFailure { try checkValue(value) }
+    }
+
+    private func trackReleaseMove(_ value: AudioDefaults) {
+        let previous = releaseMoveObservation ?? routes.initialDefaults
+        guard value != previous else { return }
+        if releaseMoveTarget == nil && matched(previous, value) && phase != "cleanup" {
+            releaseMoveTarget = value
+        } else {
+            releaseMoveEligible = false
+        }
+        releaseMoveObservation = value
+    }
+
+    private func checkValue(_ value: AudioDefaults) throws {
         if value != committed { observedDrift = true }
+        if activeMove != nil || (phase == "active" && value != committed) {
+            try checkActive(value)
+            return
+        }
         guard var current = window else {
             guard value == committed else {
                 if value != lastReported {
@@ -95,6 +156,10 @@ final class PlaybackDefaults {
             }
             return
         }
+        try checkWindow(value, current: &current)
+    }
+
+    private func checkWindow(_ value: AudioDefaults, current: inout Window) throws {
         let time = now()
         guard time.isFinite, time >= current.started, time - current.started <= 3,
             current.observed.map({ time >= $0 }) ?? true else { try fail("timeout") }
@@ -117,6 +182,63 @@ final class PlaybackDefaults {
         window = current
     }
 
+    private func activeRoutes() throws -> [ActiveRoute] {
+        try routes.endpoints.enumerated().map { index, endpoint in
+            let value = try routes.observe(endpoint, index < 2)
+            guard value.alive, value.uid == endpoint.uid, value.transport == endpoint.transport,
+                  value.rate.isFinite, value.rate > 0,
+                  index < 2 ? value.channels == 1 : value.channels > 0 else {
+                routes.routeFailure = "identity"
+                throw SilentRoutes.Blocked.deviceChanged
+            }
+            return ActiveRoute(format: .init(rate: value.rate, channels: value.channels), busy: value.busy)
+        }
+    }
+
+    private func verifyActive(_ candidate: AudioDefaults) throws {
+        try routes.playbackValidateEndpoints()
+        guard try activeRoutes() == activeBaseline else {
+            routes.routeFailure = "format"
+            throw SilentRoutes.Blocked.formatChanged
+        }
+        guard try readFresh() == candidate else { try fail("unsettled") }
+    }
+
+    private func checkActive(_ value: AudioDefaults) throws {
+        guard phase == "active", !activeMoveUsed else { try fail("unsettled") }
+        guard matched(committed, value) else {
+            try report(committed, value, reason: "refused")
+            throw SilentRoutes.Blocked.defaultsChanged
+        }
+        let time = now()
+        guard time.isFinite else { try fail("timeout") }
+        if var current = activeMove {
+            guard current.candidate == value, let observed = current.observed,
+                  time >= observed, time - observed <= 0.25, time - current.started <= 3 else {
+                try fail("unsettled")
+            }
+            current.observed = time
+            activeMove = current
+            if time - current.since >= 0.5 {
+                try verifyActive(value)
+                let finalTime = now()
+                guard finalTime.isFinite, finalTime >= time, finalTime - time <= 0.25,
+                      finalTime - current.started <= 3 else { try fail("timeout") }
+                try report(committed, value, reason: "accepted")
+                committed = value
+                lastReported = value
+                activeMove = nil
+                activeMoveUsed = true
+            }
+        } else {
+            try verifyActive(value)
+            let verified = now()
+            guard verified.isFinite, verified >= time, verified - time <= 0.25 else { try fail("timeout") }
+            activeMove = Window(started: time, candidate: value, since: verified, observed: verified)
+            try report(committed, value, reason: "changing")
+        }
+    }
+
     private func validate(_ candidate: AudioDefaults) throws {
         guard candidate != committed else { return }
         do {
@@ -137,6 +259,7 @@ final class PlaybackDefaults {
     }
 
     func readFailure(_ error: Error) throws {
+        releaseMoveEligible = false
         if error is SilentRoutes.Blocked { return }
         try event("playbackDefaults", "stage=\(phase) status=unavailable")
     }
@@ -144,6 +267,18 @@ final class PlaybackDefaults {
     private func fail(_ reason: String) throws -> Never {
         try event("playbackDefaults", "stage=\(phase) status=\(reason)")
         throw SilentRoutes.Blocked.defaultsChanged
+    }
+
+}
+
+extension PlaybackDefaults {
+    private func matched(_ old: AudioDefaults, _ new: AudioDefaults) -> Bool {
+        let endpoints = routes.endpoints
+        return old.systemOutput == new.systemOutput
+            && ((old.input == endpoints[0].deviceID && old.output == endpoints[2].deviceID
+                 && new.input == endpoints[1].deviceID && new.output == endpoints[3].deviceID)
+                || (old.input == endpoints[1].deviceID && old.output == endpoints[3].deviceID
+                    && new.input == endpoints[0].deviceID && new.output == endpoints[2].deviceID))
     }
 
     private func allowed(_ value: AudioDefaults) -> Bool {

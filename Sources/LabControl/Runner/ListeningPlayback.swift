@@ -57,6 +57,14 @@ enum ListeningPlayback {
 
         func switching() -> Bool { lock.withLock { session.requested != nil } }
 
+        func forwardEvent(_ name: String, _ detail: String, event: (String, String) throws -> Void) throws {
+            if name == "teardownContext" {
+                try event(name, "\(detail) modeChangeQueued=\(switching())")
+            } else {
+                try event(name, detail)
+            }
+        }
+
         func consumeChange(allowed: Bool) -> Bool? {
             lock.withLock {
                 let next = session.next(afterCleanRelease: true, at: ProcessInfo.processInfo.systemUptime,
@@ -176,6 +184,9 @@ enum ListeningPlayback {
                              handoff: Handoff<Measurement>, capture: (any MacAudioCapture)?,
                              stop: () -> Bool) throws -> Measurement {
             try withoutActuallyEscaping(stop) { cancelled in
+                let event: (String, String) throws -> Void = { name, detail in
+                    try handoff.forwardEvent(name, detail, event: self.control.event)
+                }
                 let callbacks = MacAudioSession.Callbacks(mix: handoff.mix, started: {
                     guard !cancelled() else { throw IndependentCapture.Problem.cancelled }
                     try ListeningOperation.checkPermission(mode, status: PermissionSnapshot.status)
@@ -184,12 +195,12 @@ enum ListeningPlayback {
                 if let capture {
                     let session = MacAudioSession(conversation: mode.conversation, duration: mode.duration)
                     return .mac(try session.run(capture: capture, binding: binding, release: release,
-                                                callbacks: callbacks, event: control.event))
+                                                callbacks: callbacks, event: event))
                 }
                 guard let clip else { throw ListeningOperation.Problem.missingClip }
                 return .clip(try ListeningSession(clip: clip, conversation: mode.conversation).run(
                     binding: binding, mix: handoff.mix, started: callbacks.started,
-                    event: control.event, cancelled: cancelled))
+                    event: event, cancelled: cancelled))
             }
         }
     }

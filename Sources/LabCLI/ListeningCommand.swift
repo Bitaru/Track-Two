@@ -2,6 +2,7 @@ import Foundation
 import LabControl
 
 enum ListeningCommand {
+    #if !TRACK_TWO_BETA
     static func run(arguments: [String], usage: String) -> Never {
         if arguments == ["--help"] {
             print("Usage: intercom-lab listen --config FILE --run-dir ABS_NEW_DIR")
@@ -40,6 +41,8 @@ enum ListeningCommand {
             fail("Listening could not be launched or the run directory is unavailable.", 5)
         }
     }
+
+    #endif
 
     @MainActor static func launch() -> Int32 {
         ListeningSelection.launch()

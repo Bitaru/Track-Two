@@ -96,7 +96,8 @@ private struct ListeningContent: View {
                 if !model.diagnostics && model.phase == .ready && model.macAudioAvailable {
                     HStack(alignment: .top, spacing: 10) {
                         Image(systemName: "speaker.wave.2").frame(width: 32, height: 16).accessibilityHidden(true)
-                        Text("\(Int(model.duration.rawValue)) seconds of Mac audio, including calls and alerts.\n"
+                        Text((model.duration == .trial ? "Up to 30 seconds" : "Up to 3 hours")
+                            + " of Mac audio, including calls and alerts.\n"
                             + "Sound can return to speakers when sharing stops.")
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -167,6 +168,9 @@ private struct ListeningContent: View {
         case .trial: return "30 sec"
         case .fiveMinutes: return "5 min"
         case .thirtyMinutes: return "30 min"
+        #if TRACK_TWO_BETA
+        case .movie: return "3 hr"
+        #endif
         }
     }
 

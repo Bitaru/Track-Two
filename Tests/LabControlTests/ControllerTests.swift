@@ -1,3 +1,4 @@
+import ConversationCore
 import Foundation
 import Testing
 @testable import LabControl
@@ -71,17 +72,18 @@ private func controllerTestStore() throws -> RunStore {
 
 private func checkCanonicalAdmission(root: URL, bundle: URL, executable: URL, resolved: URL) throws {
     let canonicalExecutable = try Controller.validatedExecutable(
-        bundle: bundle, identifier: "local.intercom.lab", executable: executable)
+        bundle: bundle, identifier: Controller.expectedBundleIdentifier, executable: executable)
     #expect(canonicalExecutable.path == executable.standardizedFileURL.resolvingSymlinksInPath().path)
     let canonicalBundlePath = bundle.standardizedFileURL.resolvingSymlinksInPath().path
     if canonicalBundlePath.hasPrefix("/private/var/") {
         let normalBundle = URL(fileURLWithPath: String(canonicalBundlePath.dropFirst("/private".count)))
         let normalExecutable = normalBundle.appendingPathComponent("Contents/MacOS/intercom-lab")
-        #expect(try Controller.validatedExecutable(bundle: normalBundle, identifier: "local.intercom.lab",
-                                                    executable: executable).path == canonicalExecutable.path)
-        #expect(try Controller.validatedExecutable(bundle: bundle, identifier: "local.intercom.lab",
+        #expect(try Controller.validatedExecutable(
+            bundle: normalBundle, identifier: Controller.expectedBundleIdentifier,
+            executable: executable).path == canonicalExecutable.path)
+        #expect(try Controller.validatedExecutable(bundle: bundle, identifier: Controller.expectedBundleIdentifier,
                                                     executable: normalExecutable).path == canonicalExecutable.path)
-        #expect(try Controller.bundleURL(mainBundle: normalBundle, identifier: "local.intercom.lab",
+        #expect(try Controller.bundleURL(mainBundle: normalBundle, identifier: Controller.expectedBundleIdentifier,
                                          executable: executable, argument: normalExecutable.path).path
                 == resolved.path)
     }
@@ -92,7 +94,8 @@ private func checkCanonicalAdmission(root: URL, bundle: URL, executable: URL, re
     try FileManager.default.moveItem(at: executable, to: outside)
     try FileManager.default.createSymbolicLink(at: executable, withDestinationURL: outside)
     #expect(throws: (any Error).self) {
-        try Controller.validatedExecutable(bundle: bundle, identifier: "local.intercom.lab", executable: executable)
+        try Controller.validatedExecutable(
+            bundle: bundle, identifier: Controller.expectedBundleIdentifier, executable: executable)
     }
     try FileManager.default.removeItem(at: executable)
     try FileManager.default.moveItem(at: outside, to: executable)
@@ -108,13 +111,13 @@ private func checkCanonicalAdmission(root: URL, bundle: URL, executable: URL, re
     try Data("binary".utf8).write(to: executable)
     try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
     let info: [String: String] = [
-        "CFBundleIdentifier": "local.intercom.lab", "CFBundleExecutable": "intercom-lab",
+        "CFBundleIdentifier": Controller.expectedBundleIdentifier, "CFBundleExecutable": "intercom-lab",
         "CFBundlePackageType": "APPL"
     ]
     let plist = try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
     try plist.write(to: bundle.appendingPathComponent("Contents/Info.plist"))
     try Data().write(to: root.appendingPathComponent("Package.swift"))
-    let resolved = try Controller.bundleURL(mainBundle: bundle, identifier: "local.intercom.lab",
+    let resolved = try Controller.bundleURL(mainBundle: bundle, identifier: Controller.expectedBundleIdentifier,
                                             executable: executable, argument: executable.path)
     #expect(resolved.path == bundle.standardizedFileURL.resolvingSymlinksInPath().path)
     try checkCanonicalAdmission(root: root, bundle: bundle, executable: executable, resolved: resolved)
@@ -123,7 +126,7 @@ private func checkCanonicalAdmission(root: URL, bundle: URL, executable: URL, re
                                  argument: executable.path)
     }
     #expect(throws: (any Error).self) {
-        try Controller.bundleURL(mainBundle: bundle, identifier: "local.intercom.lab",
+        try Controller.bundleURL(mainBundle: bundle, identifier: Controller.expectedBundleIdentifier,
                                  executable: executable.deletingLastPathComponent().appendingPathComponent("other"),
                                  argument: executable.path)
     }
@@ -148,6 +151,104 @@ private func checkCanonicalAdmission(root: URL, bundle: URL, executable: URL, re
     #expect(!Controller.matchesLaunch(bundle: bundle, applicationBundle: root, executable: nil,
                                       completedAndTerminated: true))
 }
+
+@Test func t62RejectsOtherBundleIdentity() throws {
+    #if TRACK_TWO_BETA
+    let otherIdentifier = "local.intercom.lab"
+    #else
+    let otherIdentifier = "com.bitaru.tracktwo"
+    #endif
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let bundle = root.appendingPathComponent("Other.app")
+    let executable = bundle.appendingPathComponent("Contents/MacOS/intercom-lab")
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: executable.deletingLastPathComponent(),
+                                            withIntermediateDirectories: true)
+    try Data("binary".utf8).write(to: executable)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+    let info = ["CFBundleIdentifier": otherIdentifier, "CFBundleExecutable": "intercom-lab",
+                "CFBundlePackageType": "APPL"]
+    try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+        .write(to: bundle.appendingPathComponent("Contents/Info.plist"))
+    #expect(throws: RunContractError.invalidIdentity) {
+        try Controller.validatedExecutable(bundle: bundle, identifier: otherIdentifier, executable: executable)
+    }
+    #expect(throws: RunContractError.invalidIdentity) {
+        try Controller.validatedExecutable(bundle: bundle, identifier: Controller.expectedBundleIdentifier,
+                                           executable: executable)
+    }
+}
+
+@Test func t62WorkerAdmissionRejectsUnsafeDeadlines() throws {
+    let now = Date()
+    func request(_ deadline: Date) -> RunRequest {
+        RunRequest(schemaVersion: 1, runID: "run", token: "token", command: "listen",
+                   selectionJSON: nil, configHash: "", buildHash: "",
+                   durationSeconds: ListeningDuration.standalone.rawValue, deadline: deadline, resumedFrom: nil)
+    }
+    #expect(try Worker.admissionRemaining(request(now.addingTimeInterval(60)), diagnostics: "0", now: now) == 60)
+    #expect(throws: RunContractError.invalidDuration) {
+        try Worker.admissionRemaining(request(now.addingTimeInterval(Double(UInt32.max) + 1)),
+                                      diagnostics: "0", now: now)
+    }
+    #if TRACK_TWO_BETA
+    #expect(throws: RunContractError.invalidDuration) {
+        try Worker.admissionRemaining(request(now.addingTimeInterval(ListeningDuration.standalone.rawValue + 151)),
+                                      diagnostics: "0", now: now)
+    }
+    #endif
+}
+
+#if TRACK_TWO_BETA
+@Test func t62BluetoothAuthorizationWorkerMarker() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try RunStore.create(directory: directory, command: "bluetooth-authorize",
+                                    selectionJSON: nil, inventory: nil, build: Data(), durationSeconds: 1)
+    let standalone = Controller.Client.trackTwo(TrackTwoCancellation()).workerConfiguration(for: store)
+    let laboratory = Controller.Client.laboratory.workerConfiguration(for: store)
+    #expect(standalone.environment[ListeningSelection.diagnosticsKey] == "0")
+    #expect(laboratory.environment[ListeningSelection.diagnosticsKey] == nil)
+}
+
+@Test func t62WorkerAdmissionRejectsNonStandaloneRequests() throws {
+    let now = Date()
+    func request(_ command: String, _ duration: Double, selection: Data? = nil,
+                 remaining: Double = 60) -> RunRequest {
+        RunRequest(schemaVersion: 1, runID: "run", token: "token", command: command,
+                   selectionJSON: selection, configHash: "", buildHash: "", durationSeconds: duration,
+                   deadline: now.addingTimeInterval(remaining), resumedFrom: nil)
+    }
+    let duration = ListeningDuration.standalone.rawValue
+    #expect(throws: RunContractError.invalidIdentity) {
+        try Worker.admissionRemaining(request("doctor", duration), diagnostics: "0", now: now)
+    }
+    for diagnostics in [nil, "1", ""] as [String?] {
+        #expect(throws: RunContractError.invalidIdentity) {
+            try Worker.admissionRemaining(request("listen", duration), diagnostics: diagnostics, now: now)
+        }
+    }
+    #expect(throws: RunContractError.invalidDuration) {
+        try Worker.admissionRemaining(request("listen", ListeningDuration.trial.rawValue), diagnostics: "0", now: now)
+    }
+    #expect(try Worker.admissionRemaining(request("bluetooth-authorize", 1, remaining: 61),
+                                          diagnostics: "0", now: now) == 61)
+    #expect(throws: RunContractError.invalidIdentity) {
+        try Worker.admissionRemaining(request("bluetooth-authorize", 1), diagnostics: nil, now: now)
+    }
+    #expect(throws: RunContractError.invalidIdentity) {
+        try Worker.admissionRemaining(request("bluetooth-authorize", 1, selection: Data()),
+                                      diagnostics: "0", now: now)
+    }
+    #expect(throws: RunContractError.invalidDuration) {
+        try Worker.admissionRemaining(request("bluetooth-authorize", 2), diagnostics: "0", now: now)
+    }
+    #expect(throws: RunContractError.invalidDuration) {
+        try Worker.admissionRemaining(request("bluetooth-authorize", 1, remaining: 62),
+                                      diagnostics: "0", now: now)
+    }
+}
+#endif
 
 @Test func t60WorkerAdmissionUsesVerifiedHeartbeatBeforeCallback() {
     #expect(Controller.acceptsWorker(heartbeatPID: 123, candidatePID: 123, callbackPID: nil,

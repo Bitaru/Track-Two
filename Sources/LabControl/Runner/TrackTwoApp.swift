@@ -162,7 +162,7 @@ import SwiftUI
         Task { [weak self, cancellation] in
             let result = await Task.detached(priority: .userInitiated) {
                 try Controller.run(command: "listen", directory: directory,
-                                   duration: ListeningDuration.trial.rawValue, selectionJSON: pair,
+                                   duration: ListeningDuration.standalone.rawValue, selectionJSON: pair,
                                    client: .trackTwo(cancellation)).result
             }.result
             self?.returned(result, directory: directory)
@@ -187,7 +187,10 @@ import SwiftUI
             installItem()
             let url = directory.appendingPathComponent(TrackTwoReceipt.filename)
             let receipt = try? JSONDecoder().decode(TrackTwoReceipt.self, from: Data(contentsOf: url))
-            if receipt?.visible != false { reveal() }
+            if mode == .uncertain {
+                notices.interrupted(id: directory.lastPathComponent, panelVisible: receipt?.visible == true)
+            }
+            if receipt?.visible == true || (receipt == nil && mode != .uncertain) { reveal() }
         case .success(let result):
             let url = directory.appendingPathComponent(TrackTwoReceipt.filename)
             let receipt = try? JSONDecoder().decode(TrackTwoReceipt.self, from: Data(contentsOf: url))
@@ -275,14 +278,18 @@ struct TrackTwoReturn {
         typealias Feedback = ListeningSelection.Feedback
         let clean = result.outcome == .passed || result.outcome == .cancelled
         let expired = result.limitations.contains(Feedback.startTimeout)
-        let failure = Feedback.message(for: result.limitations)
-        let unsafe = [Feedback.releaseRecovery, Feedback.cleanup, Feedback.unsafe,
-                      Controller.listenReleaseFailure].contains(failure)
+        let unsafeMessage = result.limitations.contains(where: { $0.hasSuffix(Feedback.releaseWarning) })
+            ? Feedback.releaseRecovery
+            : result.limitations.first {
+                [Feedback.cleanup, Feedback.unsafe, Controller.listenReleaseFailure].contains($0)
+            }
+        let failure = unsafeMessage ?? Feedback.message(for: result.limitations)
+        let unsafe = unsafeMessage != nil
         let invalidHandoff = receipt?.exit == .changePair
             && (receipt?.started != false || TrackTwoPair(receipt?.replacement) == nil)
         exit = clean && !unsafe && !invalidHandoff ? receipt?.exit : nil
-        notice = receipt?.started == true && !clean && !expired
-        present = exit != .sleep && (receipt?.visible ?? !expired)
+        notice = unsafe || (receipt?.started == true && ((!clean && !expired) || exit == .permissionLost))
+        present = exit != .sleep && (receipt?.visible ?? (!expired && !unsafe))
         if unsafe {
             mode = .uncertain
             message = failure

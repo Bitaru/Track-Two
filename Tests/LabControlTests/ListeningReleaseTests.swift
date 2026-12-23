@@ -3,7 +3,7 @@ import Testing
 
 @testable import LabControl
 
-private final class ReleaseFixture {
+final class ReleaseFixture {
     var time = 0.0
     var defaults = AudioDefaults(input: 90, output: 12, systemOutput: 12)
     var busy: Set<UInt32> = []
@@ -11,6 +11,7 @@ private final class ReleaseFixture {
     var alive = true
     var transport = kAudioDeviceTransportTypeBluetooth
     var rate = 48000.0
+    var rates: [UInt32: Double] = [:]
     var processes: [ListeningRelease.ProcessObservation] = []
     var events: [String] = []
     var advance: ((ReleaseFixture) -> Void)?
@@ -34,7 +35,7 @@ private final class ReleaseFixture {
         }, observe: { endpoint, input in
             self.time += self.readDelay
             return .init(uid: self.changedUID ? "changed" : endpoint.uid, alive: self.alive,
-                  transport: self.transport, rate: self.rate, channels: input ? 1 : 2,
+                  transport: self.transport, rate: self.rates[endpoint.deviceID] ?? self.rate, channels: input ? 1 : 2,
                   busy: self.busy.contains(endpoint.deviceID))
         })
     }
@@ -72,9 +73,98 @@ private final class ReleaseFixture {
         })
     }
 
+    func matchedMove(_ routes: SilentRoutes) throws {
+        playback(routes)
+        try routes.playback?.stage("active")
+        defaults = .init(input: 11, output: 13, systemOutput: 12)
+        for step in 0...4 {
+            time = Double(step) * 0.125
+            try routes.checkReleaseDefaults()
+        }
+        routes.playback?.endWarmup()
+    }
+
+    func continuingWait(_ release: ListeningRelease, routes: SilentRoutes, canContinue: Bool = true) throws {
+        var context = ListeningRelease.Context(now: { self.time }, sleep: {
+            self.time += $0
+            self.advance?(self)
+        }, canContinue: canContinue)
+        try release.wait(routes: routes, baseline: baseline, context: &context, event: { kind, detail in
+            self.events.append("\(kind):\(detail)")
+        })
+    }
+
     var injected: ListeningRelease { ListeningRelease(processes: { self.processes }, ownPID: 1) }
     func process(_ pid: Int32, _ running: Bool, _ devices: [UInt32]) -> ListeningRelease.ProcessObservation {
         .init(pid: pid, runningOutput: running, devices: devices)
+    }
+}
+
+@Test func t62MovedReleaseTransfersOnlyStableCommittedOwner() throws {
+    let fixture = ReleaseFixture()
+    fixture.defaults = .init(input: 10, output: 12, systemOutput: 12)
+    let routes = try fixture.routes()
+    try fixture.matchedMove(routes)
+    fixture.busy = [13]
+    fixture.processes = [fixture.process(1, false, []), fixture.process(2, true, [13])]
+    let release = fixture.injected
+    try fixture.continuingWait(release, routes: routes)
+    let next = try fixture.routes()
+    let (shared, credit) = release.takeSharedOutput(for: next)
+    #expect(shared?.requiresPairValidation == true)
+    #expect(try shared?.stillOwned(nil) == true)
+    #expect(credit == nil)
+    #expect(fixture.events.contains { $0.contains("another process") })
+}
+
+@Test func t62MovedReleaseRejectsUnprovenRoutesAndOwners() throws {
+    for variant in 0..<9 {
+        let fixture = ReleaseFixture()
+        fixture.defaults = .init(input: 10, output: 12, systemOutput: 12)
+        let routes = try fixture.routes()
+        try fixture.matchedMove(routes)
+        fixture.busy = [13]
+        fixture.processes = [fixture.process(1, false, []), fixture.process(2, true, [13])]
+        switch variant {
+        case 0: fixture.busy = [12, 13]
+        case 1: fixture.busy = [12]
+        case 2: fixture.busy = [10, 13]
+        case 3: fixture.busy = [11, 13]
+        case 4: fixture.processes = [fixture.process(2, true, [13])]
+        case 5: fixture.processes = [fixture.process(1, true, [13]), fixture.process(2, true, [13])]
+        case 6: fixture.rates[10] = 44100
+        case 7: fixture.advance = { value in
+            value.processes = [
+                value.process(1, false, []), value.process(Int32(2 + Int(value.time * 8) % 2), true, [13])
+            ]
+        }
+        default: break
+        }
+        #expect(throws: SilentRoutes.Blocked.busy) {
+            try fixture.continuingWait(fixture.injected, routes: routes, canContinue: variant != 8)
+        }
+    }
+}
+
+@Test func t62MovedReleaseRejectsPairFailureAndSlowObservations() throws {
+    for slow in [false, true] {
+        let fixture = ReleaseFixture()
+        fixture.defaults = .init(input: 10, output: 12, systemOutput: 12)
+        let routes = try fixture.routes()
+        try fixture.matchedMove(routes)
+        fixture.busy = [13]
+        fixture.processes = [fixture.process(1, false, []), fixture.process(2, true, [13])]
+        if slow {
+            fixture.readDelay = 0.05
+        } else {
+            routes.playbackHidden = { _ in fixture.time >= 1 && fixture.time < 1.25 }
+        }
+        let release = fixture.injected
+        #expect(throws: SilentRoutes.Blocked.busy) { try fixture.continuingWait(release, routes: routes) }
+        let (shared, _) = release.takeSharedOutput(for: try fixture.routes())
+        #expect(shared?.requiresPairValidation == nil)
+        let diagnostic = try #require(fixture.events.last { $0.hasPrefix("releaseDiagnostic:") })
+        #expect(diagnostic.contains(slow ? "maxRead=" : "pairFailed=true"))
     }
 }
 

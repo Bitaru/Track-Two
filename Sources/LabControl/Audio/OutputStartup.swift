@@ -1,6 +1,48 @@
+import ConversationCore
 import Foundation
 
 extension OutputMonitor {
+    func handoff(_ body: (any VoiceTransport) throws -> Void) throws {
+        inputs?.endWarmup()
+        var handedOff = false
+        do {
+            try stage(recovery ? "monitoring" : "routing")
+            try transport.routes.playback?.stage("active")
+            try check()
+            if transport.routes.playback != nil {
+                _ = try inspect()
+                try check()
+            }
+            handedOff = true
+            try body(self)
+            try poll(forceInspection: true)
+        } catch let failure as SilentEventError {
+            throw failure
+        } catch IndependentCapture.Problem.cancelled {
+            throw IndependentCapture.Problem.cancelled
+        } catch is VoiceTransportFailure {
+            throw VoiceTransportFailure()
+        } catch {
+            if !handedOff && transport.routes.playback != nil { throw error }
+            throw VoiceBodyFailure(underlying: error)
+        }
+    }
+
+    func reportTeardownContext() {
+        let trigger: String
+        if issue != nil || inputs?.failure != nil {
+            trigger = "fault"
+        } else if case .cancelled = escaped as? IndependentCapture.Problem {
+            trigger = "cancel"
+        } else if escaped != nil {
+            trigger = "fault"
+        } else {
+            trigger = "normal"
+        }
+        let stop = localStopSucceeded ? "succeeded" : "failed"
+        try? emit("teardownContext", "trigger=\(trigger) localStop=\(stop)")
+    }
+
     func beginStartupProfile(first: Bool) throws {
         if !first && (bridge || recovery) {
             trackingStartupProfile = true

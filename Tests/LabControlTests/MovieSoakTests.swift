@@ -1,3 +1,4 @@
+import ConversationCore
 import Foundation
 import Testing
 
@@ -74,6 +75,26 @@ import Testing
         }
     }
 }
+
+#if TRACK_TWO_BETA
+@Test func t62MovieSoakAcceptsMovieAndSchedulesLateFaults() throws {
+    let duration = ListeningDuration.movie.rawValue
+    for scenario in ["movie-soak", "movie-soak-conversation", "movie-soak-stall", "movie-soak-stop",
+                     "movie-soak-disconnect", "movie-soak-format"] {
+        #expect(try MovieSoakSimulation.requestedDuration(scenario: scenario, duration: duration) == .movie)
+    }
+    for scenario in ["movie-soak-disconnect", "movie-soak-format"] {
+        let transport = MovieSoakTransport(capture: MovieSoakCapture(), scenario: scenario, duration: duration)
+        #expect(!transport.faultDue(for: scenario, at: duration - 1.52))
+        #expect(transport.faultDue(for: scenario, at: duration - 1.5))
+        #expect(transport.faultDue(for: scenario, at: duration - 0.02))
+        #expect(!transport.faultDue(for: scenario, at: duration))
+    }
+    #expect(throws: (any Error).self) {
+        try MovieSoakSimulation.requestedDuration(scenario: "movie-soak", duration: duration + 1)
+    }
+}
+#endif
 
 @Test func t60MovieSoakRejectsInvalidInputs() {
     for duration in [0.0, 29, 31, 301, 1801, Double.nan, Double.infinity] {

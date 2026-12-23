@@ -168,10 +168,11 @@ import Testing
         let model = ListeningModel(nameA: "A", nameB: "B", microphoneStatus: .authorized,
                                    macAudioAvailable: true, maximumDuration: cap, diagnostics: true)
         #expect(model.duration == .trial)
-        #expect(model.allowedDurations == ListeningDuration.allCases.filter { $0.rawValue <= cap.rawValue })
+        let ceiling = min(cap.rawValue, ListeningSelection.maximumDuration)
+        #expect(model.allowedDurations == ListeningDuration.allCases.filter { $0.rawValue <= ceiling })
         for duration in ListeningDuration.allCases {
             model.duration = duration
-            #expect(model.duration == (duration.rawValue <= cap.rawValue ? duration : .trial))
+            #expect(model.duration == (duration.rawValue <= ceiling ? duration : .trial))
         }
         model.source = .sample
         #expect(model.duration == .trial)
@@ -181,7 +182,7 @@ import Testing
         #expect(model.duration == .trial)
         model.duration = cap
         model.finishChoosingFile(nil)
-        #expect(model.duration == cap)
+        #expect(model.duration == (cap.rawValue <= ceiling ? cap : .trial))
         model.finishChoosingFile(URL(fileURLWithPath: "/clip.wav"))
         #expect(model.duration == .trial)
         model.start()

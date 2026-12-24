@@ -61,6 +61,21 @@ private func doctorResult(_ executable: String, _ arguments: [String], status: I
     #expect(snapshot.designatedRequirement.unavailable == "cannot launch")
 }
 
+@Test func doctorOmitsLoginSessionContentsEvenOnFailure() throws {
+    for status in [Int32(0), 1] {
+        let snapshot = try DoctorSnapshot.collect(bundleURL: nil) { executable, arguments in
+            if executable == "/bin/launchctl" {
+                return doctorResult(executable, arguments, status: status,
+                                    stdout: "private-service-environment", stderr: "private-service-error")
+            }
+            return doctorResult(executable, arguments)
+        }
+        #expect((snapshot.graphicalSession.value == "available") == (status == 0))
+        let report = try #require(String(data: JSONEncoder().encode(snapshot), encoding: .utf8))
+        #expect(!report.contains("private-service-"))
+    }
+}
+
 @Test func doctorRejectsTruncatedCommandOutput() throws {
     let snapshot = try DoctorSnapshot.collect(bundleURL: nil) { executable, arguments in
         doctorResult(executable, arguments, truncated: arguments == ["-m"])

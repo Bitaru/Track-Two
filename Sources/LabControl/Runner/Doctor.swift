@@ -73,9 +73,11 @@ public struct DoctorSnapshot: Codable, Sendable {
         let architecture = try observation(invoke("/usr/bin/uname", ["-m"]))
         let swift = try observation(invoke("/usr/bin/xcrun", ["swift", "--version"]))
         let sdk = try observation(invoke("/usr/bin/xcrun", ["--sdk", "macosx", "--show-sdk-version"]))
-        let sessionResult = try invoke("/bin/launchctl", ["print", "gui/\(getuid())"])
+        // The domain dump can contain other apps' environment and service details.
+        // Keep only the exit status, never the command output in a diagnostic.
+        let sessionResult = try run("/bin/launchctl", ["print", "gui/\(getuid())"])
         let session: Observation = sessionResult.timedOut || sessionResult.error != nil || sessionResult.exitStatus != 0
-            ? .unknown("GUI launch domain could not be established; see command result") : .known("available")
+            ? .unknown("GUI launch domain could not be established") : .known("available")
 
         var path: Observation = .unknown("No bundle path supplied")
         var exists: Observation = .unknown("No bundle path supplied")
@@ -162,8 +164,9 @@ public struct DoctorSnapshot: Codable, Sendable {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
-        process.standardOutput = out
-        process.standardError = err
+        let statusOnly = executable == "/bin/launchctl"
+        process.standardOutput = statusOnly ? FileHandle.nullDevice : out
+        process.standardError = statusOnly ? FileHandle.nullDevice : err
         process.standardInput = FileHandle.nullDevice
         var launchError: String?
         var timedOut = false

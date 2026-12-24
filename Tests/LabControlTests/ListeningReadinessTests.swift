@@ -54,9 +54,9 @@ private final class ReadinessFixture {
     var context = ListeningRelease.Context(now: { fixture.time }, sleep: { fixture.time += $0 },
                                            canContinue: true)
     try release.wait(routes: routes, baseline: baseline, context: &context, event: { _, _ in })
-    let (_, credit) = release.takeSharedOutput(for: routes)
+    let (_, credit) = try release.takeSharedOutput(for: routes)
     #expect(credit != nil)
-    #expect(release.takeSharedOutput(for: routes).1 == nil)
+    #expect(try release.takeSharedOutput(for: routes).1 == nil)
     let reads = fixture.reads
     let start = fixture.time
     var credited = false

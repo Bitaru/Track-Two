@@ -4,7 +4,7 @@ import Foundation
 
 /// One worker owns one pair. Rebuilding the graph never creates another time allowance.
 struct TrackTwoSession {
-    enum Exit: String, Codable { case stop, changePair, sleep, quit, permissionLost }
+    enum Exit: String, Codable { case stop, changePair, sleep, quit, permissionLost, updates }
     private(set) var end: TimeInterval?
     private(set) var requested: Bool?
     private(set) var exit: Exit?
@@ -175,6 +175,13 @@ struct TrackTwoPair: Equatable {
     }
 
     private func showSettings() {
+        #if TRACK_TWO_UPDATES
+        settings.manageUpdates = { [weak self] in
+            guard let self, let model = self.panel?.model, model.phase == .ready,
+                  !self.started, !model.stopped, self.exit == nil else { return }
+            self.stop(.updates)
+        }
+        #endif
         settings.show(model: panel?.model) { [weak self] in self?.stop(.quit) }
     }
 

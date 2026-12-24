@@ -52,9 +52,9 @@ final class OutputMonitor: VoiceTransport {
         guard !entered, !closed else { throw VoiceTransportFailure() }
         entered = true
         if mode.usesMicrophones { inputs = OutputInputs(settling: bridge || recovery || listening) }
-        releaseHandoff = options?.release.takeSharedOutput(for: transport.routes)
         var retireDisconnectedRoutes = false
         do {
+            releaseHandoff = try options?.release.takeSharedOutput(for: transport.routes)
             try check()
             if options?.release.isMacAudio == true && !bridge {
                 let routes = transport.routes

@@ -153,7 +153,7 @@ private func checkCanonicalAdmission(root: URL, bundle: URL, executable: URL, re
 }
 
 @Test func t62RejectsOtherBundleIdentity() throws {
-    #if TRACK_TWO_BETA
+    #if TRACK_TWO_BETA && !TRACK_TWO_LOCAL
     let otherIdentifier = "local.intercom.lab"
     #else
     let otherIdentifier = "com.bitaru.tracktwo"

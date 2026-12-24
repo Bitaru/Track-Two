@@ -110,7 +110,7 @@ final class ReleaseFixture {
     let release = fixture.injected
     try fixture.continuingWait(release, routes: routes)
     let next = try fixture.routes()
-    let (shared, credit) = release.takeSharedOutput(for: next)
+    let (shared, credit) = try release.takeSharedOutput(for: next)
     #expect(shared?.requiresPairValidation == true)
     #expect(try shared?.stillOwned(nil) == true)
     #expect(credit == nil)
@@ -161,7 +161,7 @@ final class ReleaseFixture {
         }
         let release = fixture.injected
         #expect(throws: SilentRoutes.Blocked.busy) { try fixture.continuingWait(release, routes: routes) }
-        let (shared, _) = release.takeSharedOutput(for: try fixture.routes())
+        let (shared, _) = try release.takeSharedOutput(for: fixture.routes())
         #expect(shared?.requiresPairValidation == nil)
         let diagnostic = try #require(fixture.events.last { $0.hasPrefix("releaseDiagnostic:") })
         #expect(diagnostic.contains(slow ? "maxRead=" : "pairFailed=true"))

@@ -60,15 +60,24 @@ final class ListeningRelease {
     }
     private var handoff: Handoff?
 
-    func takeSharedOutput(for routes: SilentRoutes) -> (SharedOutput?, Credit?) {
-        defer { handoff = nil }
-        guard let handoff, handoff.defaults == routes.initialDefaults,
-              handoff.endpoints.count == routes.endpoints.count,
+    func takeSharedOutput(for routes: SilentRoutes) throws -> (SharedOutput?, Credit?) {
+        guard let handoff else { return (nil, nil) }
+        self.handoff = nil
+        // A matched move is a one-time exception. A second change must not look
+        // like a cold start, even if the player stopped between graphs.
+        guard handoff.defaults == routes.initialDefaults else {
+            if handoff.requiresPairValidation { throw SilentRoutes.Blocked.defaultsChanged }
+            return (nil, nil)
+        }
+        guard handoff.endpoints.count == routes.endpoints.count,
               zip(handoff.endpoints, routes.endpoints).allSatisfy({
                   $0.uid == $1.uid && $0.deviceID == $1.deviceID &&
                       $0.transport == $1.transport && $0.inputChannels == $1.inputChannels &&
                       $0.outputChannels == $1.outputChannels
-              }) else { return (nil, nil) }
+              }) else {
+            if handoff.requiresPairValidation { throw SilentRoutes.Blocked.deviceChanged }
+            return (nil, nil)
+        }
         let shared = handoff.owners.map { owners in
             SharedOutput(baseline: handoff.baseline, requiresPairValidation: handoff.requiresPairValidation) { peer in
                 try self.owners(of: handoff.defaults.output, activePeer: peer) == owners
@@ -191,6 +200,10 @@ final class ListeningRelease {
         diagnostic.unknown = diagnostic.unknown || attribution.unknown
         diagnostic.other = diagnostic.other || attribution.other
         guard let owners = attribution.owners else { return nil }
+        if moved && owners.count != 1 {
+            diagnostic.reason = "multipleOwners"
+            return nil
+        }
         return .shared(owners)
     }
 
@@ -295,8 +308,15 @@ extension ListeningRelease {
             try event("released", "Selected routes are idle.")
         }
         let routes = inputs.routes
-        guard context.canContinue, !context.defaultsFailed, isMacAudio, !result.moved || owners != nil else { return }
-        handoff = Handoff(defaults: result.moved ? routes.playback!.committed : routes.initialDefaults,
+        guard context.canContinue, !context.defaultsFailed, isMacAudio else { return }
+        let defaults: AudioDefaults
+        if result.moved {
+            guard let playback = routes.playback, playback.matchedReleaseMove else { return }
+            defaults = playback.committed
+        } else {
+            defaults = routes.initialDefaults
+        }
+        handoff = Handoff(defaults: defaults,
                           endpoints: routes.endpoints, baseline: inputs.baseline, owners: owners,
                           time: result.moved ? nil : result.creditTime, requiresPairValidation: result.moved)
     }

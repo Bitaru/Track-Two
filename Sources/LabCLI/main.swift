@@ -8,7 +8,7 @@ if args.count == 2 && args[0] == "--worker" {
     do {
         exit(try Worker.run(requestPath: args[1]))
     } catch {
-        FileHandle.standardError.write(Data("Worker failed: \(error)\n".utf8))
+        FileHandle.standardError.write(Data("Track Two could not start or complete the session.\n".utf8))
         exit(5)
     }
 }

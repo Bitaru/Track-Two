@@ -1,5 +1,4 @@
 import ConversationCore
-import CryptoKit
 import Darwin
 import Foundation
 
@@ -144,27 +143,31 @@ public enum Worker {
         let executable = try Controller.validatedExecutable(
             bundle: Bundle.main.bundleURL, identifier: Bundle.main.bundleIdentifier,
             executable: Bundle.main.executableURL)
-        let directory = URL(fileURLWithPath: requestPath).deletingLastPathComponent()
-        let request = try JSONDecoder().decode(RunRequest.self, from: Data(contentsOf: URL(fileURLWithPath: requestPath)))
+        let url = URL(fileURLWithPath: requestPath)
+        let directory = url.deletingLastPathComponent()
+        #if TRACK_TWO_BETA
+        try TrackTwoRunDirectory.validateWorkerInput(directory)
+        #endif
+        let requestData = try Data(contentsOf: url)
+        let request = try JSONDecoder().decode(RunRequest.self, from: requestData)
         let remaining = try admissionRemaining(request, diagnostics: ProcessInfo.processInfo.environment[
             ListeningSelection.diagnosticsKey], now: Date())
         let deadline = ProcessInfo.processInfo.systemUptime + remaining
         alarm(UInt32(max(1, ceil(remaining))))
-        let manifest = try JSONDecoder().decode(RunManifest.self, from: Data(contentsOf: directory.appendingPathComponent("manifest.json")))
-        let hash = SHA256.hash(data: try Data(contentsOf: executable)).map { String(format: "%02x", $0) }.joined()
+        let hash = RunStore.digest(try Data(contentsOf: executable))
         try validateCommand(request)
         guard hash == request.buildHash else { throw RunContractError.invalidIdentity }
+        // Bind the worker to the same bytes whose command and deadline passed admission.
         let store = try RunStore.open(
             directory: directory, runID: request.runID, token: request.token,
-            requestHash: manifest.requestHash, configHash: request.configHash, buildHash: hash)
+            requestHash: RunStore.digest(requestData), configHash: request.configHash, buildHash: hash)
         return try execute(
             store: store, now: Date.init, deadline: deadline,
                            sleep: { Thread.sleep(forTimeInterval: $0) }, acquire: {
             let lease = try HardwareLease.acquire()
             return { lease.release() }
         }, collect: {
-            let currentHash = SHA256.hash(data: try Data(contentsOf: executable))
-                .map { String(format: "%02x", $0) }.joined()
+            let currentHash = RunStore.digest(try Data(contentsOf: executable))
             guard currentHash == request.buildHash else { throw RunContractError.invalidIdentity }
             let snapshot = try DoctorSnapshot.collect(bundleURL: Bundle.main.bundleURL)
             let encoder = JSONEncoder()

@@ -15,6 +15,12 @@ import SwiftUI
     private var current: URL?
     private var quitting = false
     private var opening = false
+    #if TRACK_TWO_UPDATES
+    private lazy var updates = TrackTwoUpdates { [weak self] in
+        guard let self else { return .blocked }
+        return .init(mode: self.mode, opening: self.opening, hasWorker: self.current != nil, quitting: self.quitting)
+    }
+    #endif
     private lazy var setup: ListeningSetup = {
         let setup = ListeningSetup(loadInventory: inventory)
         setup.restore(pair)
@@ -38,6 +44,9 @@ import SwiftUI
         popover.behavior = .transient
         installItem()
         _ = notices
+        #if TRACK_TWO_UPDATES
+        settings.updates = updates
+        #endif
         let event = NSAppleEventManager.shared().currentAppleEvent
         let launch = event?.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue
         if launch == DescType(keyAELaunchedAsLogInItem) { return }
@@ -83,6 +92,9 @@ import SwiftUI
             return
         }
         guard let button = item?.button else { return }
+        #if TRACK_TWO_UPDATES
+        if updates.interactive { showSettings(); return }
+        #endif
         notices.cancel()
         setup.refresh()
         if TrackTwoLaunchPolicy.openDirectly(mode: mode, visible: true, valid: setup.canContinue) {
@@ -116,15 +128,18 @@ import SwiftUI
 
     private func allowBluetooth() {
         guard current == nil, !quitting, CBManager.authorization == .notDetermined else { return }
+        #if TRACK_TWO_UPDATES
+        guard !updates.interactive else { return }
+        #endif
         popover.performClose(nil)
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("intercom-\(UUID().uuidString)")
+        let directory = TrackTwoRunDirectory.newURL()
         current = directory
         Task {
             let result = await Task.detached { [cancellation] in
                 try Controller.run(command: "bluetooth-authorize", directory: directory, duration: 1,
                                    client: .trackTwo(cancellation)).result.outcome
             }.result
-            cancellation.disarm()
+            cancellation.cleanup()
             current = nil
             if quitting { NSApp.reply(toApplicationShouldTerminate: true); return }
             if case .success(.passed) = result, BluetoothAccess.authorized {
@@ -147,6 +162,9 @@ import SwiftUI
 
     private func openControls() {
         guard current == nil, !opening, !quitting, mode != .uncertain else { return }
+        #if TRACK_TWO_UPDATES
+        guard !updates.interactive else { return }
+        #endif
         opening = true
         defer { opening = false }
         guard let pair = setup.selection() else { return }
@@ -157,7 +175,7 @@ import SwiftUI
         settings.close()
         notices.cancel()
         if let item { NSStatusBar.system.removeStatusItem(item); self.item = nil }
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("intercom-\(UUID().uuidString)")
+        let directory = TrackTwoRunDirectory.newURL()
         current = directory
         Task { [weak self, cancellation] in
             let result = await Task.detached(priority: .userInitiated) {
@@ -171,7 +189,9 @@ import SwiftUI
 
     private func returned(_ result: Result<RunResult, Error>, directory: URL) {
         guard current == directory else { return }
-        cancellation.disarm()
+        let url = directory.appendingPathComponent(TrackTwoReceipt.filename)
+        let receipt = try? JSONDecoder().decode(TrackTwoReceipt.self, from: Data(contentsOf: url))
+        cancellation.cleanup()
         current = nil
         if quitting { NSApp.reply(toApplicationShouldTerminate: true); return }
         switch result {
@@ -185,15 +205,11 @@ import SwiftUI
                 message = missing ? ListeningSelection.Feedback.reconnect : Controller.listenReleaseFailure
             }
             installItem()
-            let url = directory.appendingPathComponent(TrackTwoReceipt.filename)
-            let receipt = try? JSONDecoder().decode(TrackTwoReceipt.self, from: Data(contentsOf: url))
             if mode == .uncertain {
                 notices.interrupted(id: directory.lastPathComponent, panelVisible: receipt?.visible == true)
             }
             if receipt?.visible == true || (receipt == nil && mode != .uncertain) { reveal() }
         case .success(let result):
-            let url = directory.appendingPathComponent(TrackTwoReceipt.filename)
-            let receipt = try? JSONDecoder().decode(TrackTwoReceipt.self, from: Data(contentsOf: url))
             finish(result, receipt: receipt?.runID == result.runID ? receipt : nil)
         }
     }
@@ -204,6 +220,13 @@ import SwiftUI
         message = status.message
         installItem()
         if status.exit == .quit { NSApp.terminate(nil); return }
+        #if TRACK_TWO_UPDATES
+        if status.exit == .updates {
+            mode = .idle
+            showSettings()
+            return
+        }
+        #endif
         if status.exit == .changePair, let replacement = receipt?.replacement,
            let wanted = TrackTwoPair(replacement) {
             setup.restore(replacement)
@@ -246,22 +269,54 @@ struct TrackTwoLaunchPolicy {
 /// Quit may arrive before the signed request exists. Publish the directory only after creation.
 final class TrackTwoCancellation: @unchecked Sendable {
     private let lock = NSLock()
-    private var directory: URL?
+    private var owned: TrackTwoRunDirectory?
+    private enum WorkerState {
+        case notLaunched, launching
+        case admitted(terminated: @Sendable () -> Bool)
+    }
+    private var workerState = WorkerState.notLaunched
     private var quitting = false
 
     func arm(directory: URL) throws {
         try lock.withLock {
+            owned = TrackTwoRunDirectory(directory)
+            workerState = .notLaunched
             guard !quitting else { throw CancellationError() }
-            self.directory = directory
+            guard owned != nil else { throw RunContractError.invalidPath }
         }
     }
 
-    func disarm() { lock.withLock { directory = nil } }
+    func launching() { lock.withLock { workerState = .launching } }
+
+    func admitted(terminated: @escaping @Sendable () -> Bool) {
+        lock.withLock { workerState = .admitted(terminated: terminated) }
+    }
+
+    /// Detach the completed invocation before presentation can start another one.
+    func cleanup() {
+        let (run, state) = lock.withLock {
+            defer { owned = nil; workerState = .notLaunched }
+            return (owned, workerState)
+        }
+        guard let run else { return }
+        switch state {
+        case .notLaunched: run.removeIfUnchanged()
+        case .launching: break // No confirmed worker identity.
+        case .admitted(let terminated):
+            if terminated() {
+                run.removeIfUnchanged()
+            } else {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                    if terminated() { run.removeIfUnchanged() }
+                }
+            }
+        }
+    }
 
     func cancel() {
         let target = lock.withLock {
             quitting = true
-            return directory
+            return owned?.url
         }
         if let target { try? Controller.cancel(directory: target) }
     }
@@ -287,7 +342,8 @@ struct TrackTwoReturn {
         let unsafe = unsafeMessage != nil
         let invalidHandoff = receipt?.exit == .changePair
             && (receipt?.started != false || TrackTwoPair(receipt?.replacement) == nil)
-        exit = clean && !unsafe && !invalidHandoff ? receipt?.exit : nil
+        let validExit = receipt?.exit != .updates || receipt?.started == false
+        exit = clean && !unsafe && !invalidHandoff && validExit ? receipt?.exit : nil
         notice = unsafe || (receipt?.started == true && ((!clean && !expired) || exit == .permissionLost))
         present = exit != .sleep && (receipt?.visible ?? (!expired && !unsafe))
         if unsafe {

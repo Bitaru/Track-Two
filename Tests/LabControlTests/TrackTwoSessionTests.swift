@@ -185,7 +185,7 @@ private func t61PairDevices(_ address: String, _ id: UInt32) -> [Endpoint] {
 }
 
 @Test func t60TrackTwoExitCancelsPendingAndRejectsLateCallbacks() {
-    for reason in [TrackTwoSession.Exit.stop, .changePair, .sleep, .quit, .permissionLost] {
+    for reason in [TrackTwoSession.Exit.stop, .changePair, .sleep, .quit, .permissionLost, .updates] {
         var session = TrackTwoSession()
         session.started(at: 0, duration: .trial)
         let accepted = session.request(true, current: false, allowed: true)

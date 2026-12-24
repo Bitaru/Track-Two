@@ -10,7 +10,7 @@ public final class RunStore {
     private let eventLock = NSLock()
     private var lastEventTime: UInt64 = 0
 
-    private static func digest(_ data: Data) -> String {
+    static func digest(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 

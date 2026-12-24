@@ -2,7 +2,9 @@ import AppKit
 import Foundation
 
 extension Controller {
-    #if TRACK_TWO_BETA
+    #if TRACK_TWO_LOCAL
+    public static let expectedBundleIdentifier = "local.tracktwo.app"
+    #elseif TRACK_TWO_BETA
     public static let expectedBundleIdentifier = "com.bitaru.tracktwo"
     #else
     public static let expectedBundleIdentifier = "local.intercom.lab"
@@ -12,8 +14,9 @@ extension Controller {
         case laboratory
         case trackTwo(TrackTwoCancellation)
 
-        func arm(directory: URL) throws {
-            if case .trackTwo(let cancellation) = self { try cancellation.arm(directory: directory) }
+        var cancellation: TrackTwoCancellation? {
+            if case .trackTwo(let cancellation) = self { return cancellation }
+            return nil
         }
 
         func workerConfiguration(for store: RunStore) -> NSWorkspace.OpenConfiguration {

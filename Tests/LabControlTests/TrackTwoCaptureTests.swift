@@ -93,7 +93,7 @@ final class ConversationSwitchFixture {
 }
 
 @Test func t62MovedReleaseRejectsChangedNewGraph() throws {
-    enum Fault: CaseIterable { case owner, pair, visibility, defaults, format }
+    enum Fault: CaseIterable { case owner, pair, visibility, defaults, format, idleBeforeRelease, idleAfterRelease }
     for fault in Fault.allCases {
         let fixture = ConversationSwitchFixture()
         fixture.defaults = .init(input: 11, output: 13, systemOutput: 13)
@@ -103,7 +103,7 @@ final class ConversationSwitchFixture {
                 try transport.poll()
                 transport.sleep(0.6)
                 try transport.poll()
-                fixture.bridge.silent.externalOutput = 12
+                fixture.bridge.silent.externalOutput = fault == .idleBeforeRelease ? nil : 12
                 throw IndependentCapture.Problem.cancelled
             }
             Issue.record("Expected cancellation")
@@ -113,6 +113,9 @@ final class ConversationSwitchFixture {
         case .pair: fixture.bridge.silent.routeUIDChanged = true
         case .visibility: fixture.hiddenOutput = 13
         case .defaults: fixture.defaults = .init(input: 11, output: 13, systemOutput: 13)
+        case .idleBeforeRelease, .idleAfterRelease:
+            fixture.bridge.silent.externalOutput = nil
+            fixture.defaults = .init(input: 10, output: 90, systemOutput: 13)
         case .format: fixture.bridge.silent.routeRate = 44_100
         }
         let result = try fixture.segment(conversation: true) { Issue.record("Unsafe capture opened") }

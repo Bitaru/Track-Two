@@ -152,12 +152,15 @@ public enum Controller {
                 throw ConfigurationError.invalid
             }
         }
-        try client.arm(directory: directory)
+        let cancellation = client.cancellation
+        try cancellation?.arm(directory: directory)
         let lease = try HardwareLease.acquire()
         defer { lease.release() }
         let deadline = ProcessInfo.processInfo.systemUptime + max(0, store.request.deadline.timeIntervalSinceNow)
+        cancellation?.launching()
         switch try launchWorker(bundle: bundle, store: store, lease: lease, deadline: deadline, client: client) {
         case .running(let app):
+            cancellation?.admitted { app.isTerminated }
             return try Monitor(directory: directory, store: store, reservation: reservation,
                                app: app, deadline: deadline).run()
         case .timedOut(let report):

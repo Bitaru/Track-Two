@@ -2,6 +2,21 @@ import Testing
 
 @testable import LabControl
 
+@Test func t62MovedReleaseRejectsMultipleStableExternalOwners() throws {
+    let fixture = ReleaseFixture()
+    fixture.defaults = .init(input: 10, output: 12, systemOutput: 12)
+    let routes = try fixture.routes()
+    try fixture.matchedMove(routes)
+    fixture.busy = [13]
+    fixture.processes = [
+        fixture.process(1, false, []), fixture.process(2, true, [13]), fixture.process(3, true, [13])
+    ]
+    #expect(throws: SilentRoutes.Blocked.busy) {
+        try fixture.continuingWait(fixture.injected, routes: routes)
+    }
+    #expect(fixture.events.contains { $0.contains("reason=multipleOwners") })
+}
+
 @Test func t62ReleaseDiagnosticAttributesObservedFailures() throws {
     for variant in 0..<5 {
         let fixture = ReleaseFixture()

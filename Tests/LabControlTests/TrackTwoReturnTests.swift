@@ -28,6 +28,83 @@ import Testing
     #expect(token.runID == store.request.runID && token.token == store.request.token)
 }
 
+@Test func t62PrivateRunCleanupPreservesOwnershipAndLiveWorkers() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    func create(_ name: String) throws -> URL {
+        let directory = root.appendingPathComponent(name)
+        _ = try RunStore.create(directory: directory, command: "bluetooth-authorize",
+                                selectionJSON: nil, inventory: nil, build: Data("build".utf8),
+                                durationSeconds: 1)
+        return directory
+    }
+
+    let completed = try create("completed")
+    let attributes = try FileManager.default.attributesOfItem(atPath: completed.path)
+    #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o700)
+    let cancellation = TrackTwoCancellation()
+    try cancellation.arm(directory: completed)
+    cancellation.launching()
+    cancellation.admitted { true }
+    cancellation.cleanup()
+    let next = try create("next")
+    try cancellation.arm(directory: next)
+    #expect(!FileManager.default.fileExists(atPath: completed.path))
+    #expect(FileManager.default.fileExists(atPath: next.path))
+    cancellation.launching()
+    cancellation.admitted { false }
+    cancellation.cleanup()
+    #expect(FileManager.default.fileExists(atPath: next.path))
+
+    let unknown = try create("unknown")
+    try cancellation.arm(directory: unknown)
+    cancellation.launching()
+    cancellation.cleanup()
+    #expect(FileManager.default.fileExists(atPath: unknown.path))
+
+    let replaced = try create("replaced")
+    try cancellation.arm(directory: replaced)
+    try FileManager.default.moveItem(at: replaced, to: root.appendingPathComponent("original"))
+    try FileManager.default.createDirectory(at: replaced, withIntermediateDirectories: false)
+    cancellation.cleanup()
+    #expect(FileManager.default.fileExists(atPath: replaced.path))
+}
+
+@Test func t62PrivateWorkerRejectsRedirectedAndPublicFiles() throws {
+    let directory = TrackTwoRunDirectory.newURL()
+    let files = FileManager.default
+    let store = try RunStore.create(directory: directory, command: "bluetooth-authorize",
+                                    selectionJSON: nil, inventory: nil, build: Data("build".utf8),
+                                    durationSeconds: 1)
+    defer { try? files.removeItem(at: directory) }
+    try TrackTwoRunDirectory.validateWorkerInput(store.directory)
+    let request = directory.appendingPathComponent("request.json")
+    try files.setAttributes([.posixPermissions: 0o644], ofItemAtPath: request.path)
+    #expect(throws: RunContractError.invalidPath) { try TrackTwoRunDirectory.validateWorkerInput(directory) }
+    try files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: request.path)
+    let log = directory.appendingPathComponent("events.jsonl")
+    try files.removeItem(at: log)
+    try files.createSymbolicLink(at: log, withDestinationURL: request)
+    #expect(throws: RunContractError.invalidPath) { try TrackTwoRunDirectory.validateWorkerInput(directory) }
+    try files.removeItem(at: log)
+    try files.linkItem(at: request, to: log)
+    #expect(throws: RunContractError.invalidPath) { try TrackTwoRunDirectory.validateWorkerInput(directory) }
+}
+
+@Test func t62PrivateRunCleanupAfterEarlyCancellation() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    _ = try RunStore.create(directory: directory, command: "bluetooth-authorize", selectionJSON: nil,
+                            inventory: nil, build: Data("build".utf8), durationSeconds: 1)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let cancellation = TrackTwoCancellation()
+    cancellation.cancel()
+    #expect(throws: CancellationError.self) { try cancellation.arm(directory: directory) }
+    cancellation.cleanup()
+    #expect(!FileManager.default.fileExists(atPath: directory.path))
+}
+
 @Test func t60TrackTwoReturnRespectsDismissalAndUnconfirmedShutdown() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let store = try RunStore.create(directory: directory, command: "permission", selectionJSON: nil,
@@ -48,6 +125,10 @@ import Testing
     #expect(lost.mode == .interrupted && !lost.present && lost.notice)
     let quit = returned(.cancelled, "Cancelled", .quit)
     #expect(quit.exit == .quit && !quit.notice)
+    #expect(returned(.cancelled, "Cancelled", .updates, started: false).exit == .updates)
+    #expect(returned(.cancelled, "Cancelled", .updates, started: true).exit == nil)
+    #expect(returned(.cancelled, Controller.listenReleaseFailure, .updates, started: false).exit == nil)
+    #expect(returned(.error, "Missing worker", .updates, started: false).exit == nil)
     let blocked = returned(.pending, ListeningSelection.Feedback.bluetoothPermission, nil,
                            visible: true, started: false)
     #expect(blocked.present && !blocked.notice && blocked.mode == .blocked)
@@ -132,6 +213,27 @@ import Testing
         }
     }
 }
+
+#if TRACK_TWO_UPDATES
+@Test @MainActor func t62UpdatesNeverInterruptWorkerOrUnconfirmedRelease() {
+    typealias Access = TrackTwoUpdates.Access
+    let ready = Access(mode: .idle, opening: false, hasWorker: false, quitting: false)
+    let listening = Access(mode: .idle, opening: false, hasWorker: true, quitting: false)
+    let released = Access(mode: .stopped, opening: false, hasWorker: false, quitting: false)
+    #expect(ready.permits(background: false))
+    #expect(listening.permits(background: true))
+    #expect(!listening.permits(background: false))
+    #expect(released.permits(background: false))
+    for blocked in [
+        Access(mode: .idle, opening: true, hasWorker: false, quitting: false),
+        Access(mode: .idle, opening: false, hasWorker: true, quitting: true),
+        Access(mode: .uncertain, opening: false, hasWorker: false, quitting: false)
+    ] {
+        #expect(!blocked.permits(background: true))
+        #expect(!blocked.permits(background: false))
+    }
+}
+#endif
 
 @Test func t61HandoffRequiresCleanUnstartedValidReceipt() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

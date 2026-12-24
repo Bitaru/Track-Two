@@ -15,6 +15,8 @@ struct ReleaseDiagnostic {
     var samples = 0
     var maxGap = 0.0
     var maxRead = 0.0
+    var mediaReason: String?
+    var processObservations: [ListeningRelease.ProcessObservation]?
 
     var message: String {
         let names = ["aInput", "bInput", "aOutput", "bOutput"]

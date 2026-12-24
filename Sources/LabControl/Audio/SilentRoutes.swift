@@ -12,6 +12,12 @@ final class SilentRoutes {
     var startupProbe: StartupRouteProbe?
     var playback: PlaybackDefaults?
     var sharedOutput: ListeningRelease.SharedOutput?
+    var pendingMediaReturn: (shared: ListeningRelease.SharedOutput, now: () -> Double)?
+    var mediaReturnObserved = false
+    var mediaReturnWaiting = false
+    var mediaReturnInterruptions = 0
+    var mediaReturnReason: String?
+    var mediaReturnRole: String?
     var playbackHidden: ((UInt32) throws -> Bool)?
     var recoveryRestartFormats: Snapshot?
     var recoveryRestart: Bool { recoveryRestartFormats != nil }
@@ -22,6 +28,7 @@ final class SilentRoutes {
     var routeFailure: String?
     private(set) var releaseFailureIndex: Int?
     private var bridgeWindow: BridgeWindow?
+    let sharedPlaybackRoutes = SharedPlaybackRoutes()
     private var previous: Snapshot?
     private var started = [false, false, false, false]
     private var quiescing = [false, false, false, false]
@@ -324,6 +331,7 @@ extension SilentRoutes {
     func inspect(aInput: Bool, bInput: Bool, aOutput: Bool, bOutput: Bool) throws -> Snapshot {
         defaultFailure = nil
         routeFailure = nil
+        mediaReturnRole = nil
         do {
             return try inspectActive([aInput, bInput, aOutput, bOutput])
         } catch {
@@ -338,18 +346,6 @@ extension SilentRoutes {
         }
     }
 
-    private func checkActivity(at index: Int, busy: Bool, active: [Bool]) throws {
-        let originalOutput = index >= 2 && endpoints[index].deviceID == initialDefaults.output
-        if originalOutput && (active[index] || !busy) { sharedOutput = nil }
-        guard !active[index], busy, !quiescing[index] else { return }
-        let peer = index == 2 ? 3 : 2
-        guard originalOutput, let sharedOutput, playback?.observedDrift != true,
-              try sharedOutput.stillOwned(active[peer] ? endpoints[peer].deviceID : nil) else {
-            routeFailure = "busy"
-            throw Blocked.busy
-        }
-    }
-
     private func inspectActive(_ active: [Bool]) throws -> Snapshot {
         guard !zip(active, quiescing).contains(where: { pair in pair.0 && pair.1 }) else {
             routeFailure = "quiescing"
@@ -360,6 +356,7 @@ extension SilentRoutes {
         var formats: [Format] = []
         var nextQuiescing = quiescing
         for index in endpoints.indices {
+            mediaReturnRole = ["aInput", "bInput", "aOutput", "bOutput"][index]
             let endpoint = endpoints[index]
             let value = try observe(endpoint, index < 2)
             guard value.alive else {
@@ -376,7 +373,8 @@ extension SilentRoutes {
                 routeFailure = "format"
                 throw Blocked.deviceChanged
             }
-            try checkActivity(at: index, busy: value.busy, active: active)
+            try sharedPlaybackRoutes.checkActivity(
+                routes: self, at: index, busy: value.busy, active: active, quiescing: quiescing[index])
             if !value.busy { nextQuiescing[index] = false }
             let format = Format(rate: value.rate, channels: value.channels)
             if active[index], started[index], let oldFormats, oldFormats[index] != format {
@@ -388,10 +386,9 @@ extension SilentRoutes {
         let snapshot = Snapshot(
             aInput: formats[0], bInput: formats[1],
             aOutput: formats[2], bOutput: formats[3])
-        if let sharedOutput, !active.contains(true), snapshot != sharedOutput.baseline {
-            routeFailure = "format"
-            throw Blocked.formatChanged
-        }
+        mediaReturnRole = "pair"
+        try validateSharedPlayback(snapshot: snapshot, active: active)
+        mediaReturnRole = nil
         previous = snapshot
         started = active
         quiescing = nextQuiescing

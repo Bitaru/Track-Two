@@ -84,6 +84,67 @@ private func t60IdleSwitchDuration(from conversation: Bool, output: UInt32, carr
     }
 }
 
+@Test func t60ConversationSwitchKeepsVideoAcrossVoiceProfileChange() throws {
+    for output in [UInt32(13), 12] {
+        let fixture = ConversationSwitchFixture()
+        if output == 12 { fixture.defaults = .init(input: 10, output: 12, systemOutput: 13) }
+        try fixture.switchFrom(conversation: false)
+        let bridge = fixture.bridge
+        var started: Double?
+        bridge.onInputStart = { [unowned bridge] uid in
+            guard uid == (output == 13 ? SimulatedAdapter.secondUID : SimulatedAdapter.firstUID) else { return }
+            started = bridge.now()
+            bridge.silent.externalOutput = nil
+        }
+        bridge.onSleep = { [unowned fixture, unowned bridge] in
+            guard let started else { return }
+            let elapsed = bridge.now() - started
+            if elapsed >= 0.04 { fixture.voiceOutput = output }
+            // The player can restart its output more than once during the same change.
+            bridge.silent.externalOutput = elapsed < 0.08 || (0.15..<0.2).contains(elapsed) ? nil : output
+        }
+        var routed = false
+        let result = try fixture.segment(conversation: true) {
+            routed = true
+            #expect(bridge.silent.externalOutput == output)
+            #expect(bridge.sessions.filter(\.running).count == 2)
+            #expect(Set(bridge.silent.sinks.filter(\.running).map(\.id)) == [12, 13])
+        }
+        #expect(routed && result.issue == nil && result.recovered)
+        #expect(result.starts.count == 2 && result.starts.allSatisfy { $0.frames > 0 })
+        #expect(bridge.sessions.count == 2 && bridge.sessions.allSatisfy { $0.stops == 1 })
+    }
+}
+
+@Test func t60ConversationSwitchRejectsUnprovenPlayerReturn() throws {
+    enum Fault: CaseIterable { case owner, worker, output, hidden, stillMedia, late, wrongMicrophone }
+    for fault in Fault.allCases {
+        let fixture = ConversationSwitchFixture()
+        if fault == .wrongMicrophone { fixture.defaults = .init(input: 10, output: 12, systemOutput: 13) }
+        try fixture.switchFrom(conversation: false)
+        let bridge = fixture.bridge
+        var started: Double?
+        bridge.onInputStart = { [unowned bridge] _ in
+            started = bridge.now()
+            bridge.silent.externalOutput = nil
+        }
+        bridge.onSleep = { [unowned fixture, unowned bridge] in
+            guard let started, bridge.now() - started >= 0.08 else { return }
+            let output = fixture.defaults.output
+            fixture.voiceOutput = fault == .stillMedia ? nil : output
+            if fault == .owner { fixture.owner = 3 }
+            if fault == .worker { fixture.unexpectedWorkerOutput = true }
+            if fault == .hidden { fixture.hiddenOutput = 12 }
+            let pausedAgain = fault == .late && (0.15..<0.28).contains(bridge.now() - started)
+            bridge.silent.externalOutput = pausedAgain ? nil : (fault == .output ? 12 : output)
+        }
+        let result = try fixture.segment(conversation: true) { Issue.record("Unsafe player return: \(fault)") }
+        #expect(result.issue == .route && result.starts.isEmpty)
+        #expect(bridge.sessions.count == 1 && bridge.sessions.first?.stops == 1)
+        #expect(bridge.silent.sinks.allSatisfy { !$0.running })
+    }
+}
+
 @Test func t60SharedSwitchRejectsStalledOutputsAndRouteChanges() throws {
     enum Fault: CaseIterable { case firstStall, secondStall, routeChange, slowStart }
     for conversation in [false, true] {

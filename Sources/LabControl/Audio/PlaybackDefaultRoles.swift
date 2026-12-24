@@ -26,14 +26,16 @@ extension SilentRoutes {
         }
     }
 
-    func playbackValidateEndpoints() throws {
-        for (index, endpoint) in endpoints.enumerated() {
-            let value = try observe(endpoint, index < 2)
-            let validChannels = index < 2 ? value.channels == 1 : value.channels > 0
-            guard value.alive, value.uid == endpoint.uid, value.transport == endpoint.transport,
-                value.rate.isFinite, value.rate > 0, validChannels else {
-                routeFailure = "identity"
-                throw Blocked.deviceChanged
+    func playbackValidateEndpoints(requireMedia: Bool = false, observationsValidated: Bool = false) throws {
+        if !observationsValidated {
+            for (index, endpoint) in endpoints.enumerated() {
+                let value = try observe(endpoint, index < 2)
+                let validChannels = index < 2 ? value.channels == 1 : value.channels > 0
+                guard value.alive, value.uid == endpoint.uid, value.transport == endpoint.transport,
+                    value.rate.isFinite, value.rate > 0, validChannels else {
+                    routeFailure = "identity"
+                    throw Blocked.deviceChanged
+                }
             }
         }
         guard let probe = startupProbe, let playbackHidden else {
@@ -47,7 +49,7 @@ extension SilentRoutes {
             }
             if index >= 2 {
                 let profile = probe.profile(endpoint.deviceID)
-                guard profile == .media || profile == .voice else {
+                guard profile == .media || (!requireMedia && profile == .voice) else {
                     routeFailure = "identity"
                     throw Blocked.deviceChanged
                 }

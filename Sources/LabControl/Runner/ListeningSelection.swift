@@ -16,6 +16,8 @@ public enum ListeningSelection {
         static let microphonePermission = "Microphone access is not authorized for conversation."
         static let audioPermission = "Allow Track Two to record system audio in System Settings > Privacy & Security."
         static let busy = "A selected headset is busy. Pause other playback, then open the controls again."
+        static let routeUnavailable = "Track Two cannot safely route audio to both pairs. "
+            + "Try again with playback paused. Resume when sharing starts."
         static let unsafe = "The headset route or audio cleanup was unsafe. "
             + "Stop playback, reconnect the headsets in Bluetooth, and restart."
         static let cleanup = "Mac audio cleanup failed. Stop playback and restart the app."
@@ -32,7 +34,7 @@ public enum ListeningSelection {
         static let invalidInput = "Mac audio input is invalid. Check the selected audio and start a new session."
         static let invalidClock = "Mac audio timing is invalid. Restart the app and start a new session."
         static let approved = [
-            reconnect, ownership, bluetoothPermission, microphonePermission, audioPermission, busy, unsafe,
+            reconnect, ownership, bluetoothPermission, microphonePermission, audioPermission, busy, routeUnavailable, unsafe,
             cleanup, formatChanged, unavailable, stalled, timeout, silent, invalidInput, invalidClock,
             Controller.listenReleaseFailure
         ]

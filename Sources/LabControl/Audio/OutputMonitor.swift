@@ -54,7 +54,12 @@ final class OutputMonitor: VoiceTransport {
         if mode.usesMicrophones { inputs = OutputInputs(settling: bridge || recovery || listening) }
         var retireDisconnectedRoutes = false
         do {
-            releaseHandoff = try options?.release.takeSharedOutput(for: transport.routes)
+            try withMediaReturnDiagnostic(when: {
+                self.options?.release.isMacAudio == true && !self.bridge && !mode.usesMicrophones
+            }, operation: {
+                self.releaseHandoff = try self.options?.release.takeSharedOutput(
+                    for: self.transport.routes, resumingMedia: self.listening && !self.bridge && !mode.usesMicrophones)
+            })
             try check()
             if options?.release.isMacAudio == true && !bridge {
                 let routes = transport.routes
@@ -63,8 +68,12 @@ final class OutputMonitor: VoiceTransport {
                 }
                 try routes.playback?.stage("readiness")
             }
-            try waitForReadiness()
-            try warmup(mode: mode)
+            try withMediaReturnDiagnostic(when: {
+                self.transport.routes.pendingMediaReturn != nil || self.transport.routes.mediaReturnObserved
+            }, operation: { try self.prepareReadiness() })
+            try withMediaReturnDiagnostic(
+                when: { self.transport.routes.mediaReturnObserved && !self.streams.contains(where: { $0.active }) },
+                operation: { try self.warmup(mode: mode) })
             try handoff(body)
         } catch let failure as SilentEventError {
             escaped = failure.underlying
@@ -87,6 +96,7 @@ final class OutputMonitor: VoiceTransport {
     private func complete(retireDisconnectedRoutes: Bool) throws -> OutputPreflight {
         transport.routes.playback?.endWarmup()
         transport.routes.sharedOutput = nil
+        transport.routes.clearMediaReturn()
         defer { transport.routes.playback = nil }
         transport.routes.cancelBridgeDefaults()
         invalidate()
@@ -113,11 +123,14 @@ final class OutputMonitor: VoiceTransport {
             inputStages: inputs?.stages, localStopSucceeded: recovery ? localStopSucceeded : nil,
             inputFailure: inputs?.failure)
     }
-    private func waitForReadiness() throws {
+    private func prepareReadiness() throws {
         if let options {
+            transport.routes.clearMediaReturn()
             let (shared, credit) = releaseHandoff ?? (nil, nil)
             releaseHandoff = nil
-            transport.routes.sharedOutput = shared
+            let pending = shared?.idleReleaseTime != nil ? shared : nil
+            transport.routes.sharedOutput = pending == nil ? shared : nil
+            transport.routes.pendingMediaReturn = pending.map { ($0, transport.now) }
             let validatePair = shared?.requiresPairValidation == true
             if validatePair { try transport.routes.playbackValidateEndpoints() }
             let ready = try options.readiness.wait(
@@ -125,21 +138,30 @@ final class OutputMonitor: VoiceTransport {
                 now: transport.now, sleep: transport.sleep,
                 cancelled: { self.cancelled?() == true }, event: emit,
                 releaseCredit: credit, credited: { self.fastSwitch = true })
-            if validatePair {
+            if transport.routes.mediaReturnObserved {
+                transport.routes.sharedOutput = transport.routes.pendingMediaReturn?.shared
+            }
+            transport.routes.pendingMediaReturn = nil
+            if validatePair && transport.routes.sharedOutput?.idleReleaseTime == nil {
                 try transport.routes.playbackValidateEndpoints()
+            }
+            if validatePair {
+                _ = try inspect()
+                baseline = ready
+            } else {
+                baseline = ready
                 _ = try inspect()
             }
-            baseline = ready
-            if !validatePair { _ = try inspect() }
+            if transport.routes.mediaReturnObserved {
+                try emit("mediaReturnDiagnostic",
+                         "stage=readiness reason=accepted interruptions=\(transport.routes.mediaReturnInterruptions)")
+            }
         } else {
             try transport.isolation.wait(
                 now: transport.now, sleep: transport.sleep,
                 cancelled: { self.cancelled?() == true }, event: emit)
             _ = try inspect()
         }
-    }
-    func emit(_ kind: String, _ detail: String) throws {
-        do { try event?(kind, detail) } catch { throw SilentEventError(underlying: error) }
     }
     func check() throws {
         if cancelled?() == true { throw IndependentCapture.Problem.cancelled }
@@ -202,7 +224,6 @@ extension OutputMonitor {
             }
         } catch { try fail(error) }
     }
-
     func now() -> Double { closed ? lastTime : transport.now() }
     func sleep(_ seconds: Double) {
         guard !closed, seconds.isFinite, seconds > 0, pending == nil else { return }
@@ -259,13 +280,6 @@ extension OutputMonitor {
         }
         report("incident", issue!.rawValue)
     }
-    func report(_ kind: String, _ detail: String) {
-        do { try emit(kind, detail) } catch let failure as SilentEventError {
-            if escaped == nil { escaped = failure.underlying }
-        } catch {
-            if escaped == nil { escaped = error }
-        }
-    }
     private func stopStreams(checkpoint: (RecoveryStopPhase) -> Void) {
         for stream in streams.reversed() {
             checkpoint(stream.destinationA ? .outputA : .outputB)
@@ -290,7 +304,6 @@ extension OutputMonitor {
         }
         inputs?.stop(checkpoint: checkpoint)
     }
-
     func cleanup(retireDisconnectedRoutes: Bool, checkpoint: (RecoveryStopPhase) -> Void = { _ in }) {
         stopStreams(checkpoint: checkpoint)
         if listening { reportTeardownContext() }
@@ -298,8 +311,8 @@ extension OutputMonitor {
         if recovery {
             report("recoveryStop", localStopSucceeded ? "succeeded" : "failed")
         } else {
-            report("stopped", localStopSucceeded
-                ? "Output control streams stopped." : "Output control stream stop failed.")
+            report("stopped", localStopSucceeded ? "Output control streams stopped."
+                : "Output control stream stop failed.")
         }
         checkpoint(.idle)
         if retireDisconnectedRoutes {
@@ -308,12 +321,7 @@ extension OutputMonitor {
             if !localStopSucceeded { report("incident", "cleanup") }
             return
         }
-        let idleConfirmed: Bool
-        if listening {
-            idleConfirmed = confirmListeningRelease()
-        } else {
-            idleConfirmed = confirmIdle()
-        }
+        let idleConfirmed = listening ? confirmListeningRelease() : confirmIdle()
         if recovery { report("recoveryIdle", idleConfirmed ? "confirmed" : "unavailable") }
         if !recovered {
             if issue == nil { issue = .cleanup }
@@ -338,6 +346,12 @@ extension OutputMonitor {
                     self.report("incident", SilentIssue.route.rawValue)
                 }
             })
+        let cancelledCleanly = (escaped as? IndependentCapture.Problem).map {
+            if case .cancelled = $0 { return true }; return false
+        } == true || (escaped == nil && cancelled?() == true)
+        context.leavingConversation = options?.conversation == true && cancelledCleanly
+            && recovered && issue == nil && inputs?.failure == nil && localStopSucceeded
+            && starts.contains(where: { $0.destinationA }) && starts.contains(where: { !$0.destinationA })
         defer { playbackDefaultsFailed = context.defaultsFailed }
         do {
             try release.wait(routes: transport.routes, baseline: baseline, context: &context, event: emit)

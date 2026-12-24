@@ -11,8 +11,8 @@ final class ListeningRelease {
 
     enum Problem: Error { case invalidClock }
 
-    private let processes: (() throws -> [ProcessObservation])?
-    private let ownPID: pid_t
+    let processes: (() throws -> [ProcessObservation])?
+    let ownPID: pid_t
 
     var isMacAudio: Bool { processes != nil }
     static var strict: ListeningRelease { ListeningRelease(processes: nil, ownPID: 0) }
@@ -29,101 +29,16 @@ final class ListeningRelease {
         self.ownPID = ownPID
     }
 
-    struct SharedOutput {
-        let baseline: SilentRoutes.Snapshot
-        let requiresPairValidation: Bool
-        let stillOwned: (_ activePeer: AudioObjectID?) throws -> Bool
-
-        init(
-            baseline: SilentRoutes.Snapshot, requiresPairValidation: Bool = false,
-            stillOwned: @escaping (_ activePeer: AudioObjectID?) throws -> Bool
-        ) {
-            self.baseline = baseline
-            self.requiresPairValidation = requiresPairValidation
-            self.stillOwned = stillOwned
-        }
-    }
-
-    struct Credit {
-        let baseline: SilentRoutes.Snapshot
-        let time: Double
-        let shared: Bool
-    }
-
-    private struct Handoff {
-        let defaults: AudioDefaults
-        let endpoints: [Endpoint]
-        let baseline: SilentRoutes.Snapshot
-        let owners: Set<pid_t>?
-        let time: Double?
-        let requiresPairValidation: Bool
-    }
     private var handoff: Handoff?
 
-    func takeSharedOutput(for routes: SilentRoutes) throws -> (SharedOutput?, Credit?) {
+    func takeSharedOutput(
+        for routes: SilentRoutes, resumingMedia: Bool = false
+    ) throws -> (SharedOutput?, Credit?) {
         guard let handoff else { return (nil, nil) }
         self.handoff = nil
-        // A matched move is a one-time exception. A second change must not look
-        // like a cold start, even if the player stopped between graphs.
-        guard handoff.defaults == routes.initialDefaults else {
-            if handoff.requiresPairValidation { throw SilentRoutes.Blocked.defaultsChanged }
-            return (nil, nil)
+        return try handoff.resolve(for: routes, resumingMedia: resumingMedia, release: self) { device, peer in
+            try self.owners(of: device, activePeer: peer)
         }
-        guard handoff.endpoints.count == routes.endpoints.count,
-              zip(handoff.endpoints, routes.endpoints).allSatisfy({
-                  $0.uid == $1.uid && $0.deviceID == $1.deviceID &&
-                      $0.transport == $1.transport && $0.inputChannels == $1.inputChannels &&
-                      $0.outputChannels == $1.outputChannels
-              }) else {
-            if handoff.requiresPairValidation { throw SilentRoutes.Blocked.deviceChanged }
-            return (nil, nil)
-        }
-        let shared = handoff.owners.map { owners in
-            SharedOutput(baseline: handoff.baseline, requiresPairValidation: handoff.requiresPairValidation) { peer in
-                try self.owners(of: handoff.defaults.output, activePeer: peer) == owners
-            }
-        }
-        let credit = handoff.time.map {
-            Credit(baseline: handoff.baseline, time: $0, shared: shared != nil)
-        }
-        return (shared, credit)
-    }
-
-    private struct OwnerAttribution {
-        let owners: Set<pid_t>?
-        let worker: Bool
-        let unknown: Bool
-        let other: Bool
-    }
-
-    private func ownerAttribution(
-        of device: AudioObjectID, activePeer: AudioObjectID? = nil
-    ) throws -> OwnerAttribution {
-        guard let processes else {
-            return OwnerAttribution(owners: nil, worker: false, unknown: true, other: false)
-        }
-        var ownSeen = false
-        var ownRunning = false
-        var others = Set<pid_t>()
-        for observation in try processes() {
-            if observation.pid == ownPID {
-                if observation.runningOutput &&
-                    !(activePeer != nil && !observation.devices.isEmpty &&
-                      observation.devices.allSatisfy({ $0 == activePeer })) {
-                    ownRunning = true
-                }
-                ownSeen = true
-            } else if observation.pid > 0 && observation.runningOutput && observation.devices.contains(device) {
-                others.insert(observation.pid)
-            }
-        }
-        return OwnerAttribution(
-            owners: ownSeen && !ownRunning && !others.isEmpty ? others : nil,
-            worker: ownRunning, unknown: !ownSeen || others.isEmpty, other: !others.isEmpty)
-    }
-
-    private func owners(of device: AudioObjectID, activePeer: AudioObjectID? = nil) throws -> Set<pid_t>? {
-        try ownerAttribution(of: device, activePeer: activePeer).owners
     }
 
     struct Context {
@@ -133,9 +48,10 @@ final class ListeningRelease {
         var canContinue = false
         var creditAllowed = true
         var onDefaultsFailure: (Error) -> Void = { _ in }
+        var leavingConversation = false
     }
 
-    private enum State: Equatable {
+    enum State: Equatable {
         case idle
         case shared(Set<pid_t>)
     }
@@ -176,9 +92,15 @@ final class ListeningRelease {
         busy: [Bool], routes: SilentRoutes, baseline: SilentRoutes.Snapshot, context: Context,
         diagnostic: inout ReleaseDiagnostic
     ) throws -> State? {
-        guard !busy[0], !busy[1] else { return nil }
+        guard !busy[0], !busy[1] else {
+            diagnostic.reason = "inputBusy"
+            return nil
+        }
         guard busy[2] || busy[3] else { return .idle }
-        guard busy[2] != busy[3], !context.defaultsFailed else { return nil }
+        guard busy[2] != busy[3], !context.defaultsFailed else {
+            diagnostic.reason = context.defaultsFailed ? "defaults" : "peerBusy"
+            return nil
+        }
         let playback = routes.playback
         let moved = playback?.observedDrift == true || playback.map { $0.committed != routes.initialDefaults } == true
         let current = playback?.committed.output ?? routes.initialDefaults.output
@@ -195,16 +117,7 @@ final class ListeningRelease {
             diagnostic.reason = moved ? "oldOutputAfterMatchedMove" : "nonDefaultOutput"
             return nil
         }
-        let attribution = try ownerAttribution(of: device)
-        diagnostic.worker = diagnostic.worker || attribution.worker
-        diagnostic.unknown = diagnostic.unknown || attribution.unknown
-        diagnostic.other = diagnostic.other || attribution.other
-        guard let owners = attribution.owners else { return nil }
-        if moved && owners.count != 1 {
-            diagnostic.reason = "multipleOwners"
-            return nil
-        }
-        return .shared(owners)
+        return try sharedOwners(device: device, moved: moved, diagnostic: &diagnostic)
     }
 
     private func inputFormatsMatch(
@@ -230,6 +143,35 @@ extension ListeningRelease {
         let routes: SilentRoutes
         let baseline: SilentRoutes.Snapshot
     }
+    private struct Sample {
+        let state: State?
+        let time: Double
+        let formatsMatch: Bool
+        let pairValid: Bool
+
+        func completion(before: Double, creditStable: Bool, moved: Bool,
+                        defaultsFailed: Bool, player: PlayerProof?) -> Completion {
+            let fresh = time - before <= 0.25
+            let idlePlayer = state == .idle && !moved && !defaultsFailed &&
+                pairValid && formatsMatch && fresh ? player : nil
+            return Completion(state: state, moved: moved, creditTime: creditStable && fresh ? time : nil,
+                              idleOwners: idlePlayer?.owners, idleReleaseTime: idlePlayer == nil ? nil : time)
+        }
+
+        func mediaReason(before: Double, completion: Completion, diagnostic: ReleaseDiagnostic) -> String {
+            if completion.idleOwners != nil { return "armed" }
+            if let reason = diagnostic.mediaReason { return reason }
+            if state != .idle { return "notIdle" }
+            if time - before > 0.25 { return "lateObservation" }
+            if !pairValid { return "identity" }
+            return "format"
+        }
+    }
+    private struct SampleTiming {
+        let poll: Poll
+        let pairRejected: Bool
+        let before: Double
+    }
     private struct Boundary {
         let state: State?
         let time: Double
@@ -239,6 +181,8 @@ extension ListeningRelease {
         let state: State?
         let moved: Bool
         let creditTime: Double?
+        let idleOwners: Set<pid_t>?
+        let idleReleaseTime: Double?
     }
     private struct Poll {
         let start: Double
@@ -317,24 +261,25 @@ extension ListeningRelease {
             defaults = routes.initialDefaults
         }
         handoff = Handoff(defaults: defaults,
-                          endpoints: routes.endpoints, baseline: inputs.baseline, owners: owners,
-                          time: result.moved ? nil : result.creditTime, requiresPairValidation: result.moved)
+                          endpoints: routes.endpoints, baseline: inputs.baseline,
+                          owners: result.idleOwners ?? owners,
+                          time: result.idleOwners == nil && !result.moved ? result.creditTime : nil,
+                          requiresPairValidation: result.moved || result.idleOwners != nil,
+                          idleReleaseTime: result.idleReleaseTime)
     }
 
     private func recordFailure(_ error: Error, diagnostic: inout ReleaseDiagnostic) {
+        guard diagnostic.reason == "unknown" else { return }
         if let blocked = error as? SilentRoutes.Blocked {
             switch blocked {
-            case .busy:
-                if diagnostic.reason == "unknown" { diagnostic.reason = "timeout" }
+            case .busy: diagnostic.reason = "timeout"
             case .formatChanged: diagnostic.reason = "format"
             case .deviceChanged: diagnostic.reason = "device"
             case .defaultsChanged: diagnostic.reason = "defaults"
             default: diagnostic.reason = "route"
             }
-        } else if error is Problem {
-            diagnostic.reason = "clock"
         } else {
-            diagnostic.reason = "error"
+            diagnostic.reason = error is Problem ? "clock" : "error"
         }
     }
 
@@ -361,6 +306,30 @@ extension ListeningRelease {
         try? event("releaseDiagnostic", diagnostic.message)
     }
 
+    private func sample(
+        inputs: Inputs, context: inout Context, diagnostic: inout ReleaseDiagnostic,
+        timing: SampleTiming, player: inout PlayerProof?
+    ) throws -> Sample {
+        let routes = inputs.routes
+        diagnostic.processObservations = nil
+        let pairValid = player != nil && timing.poll.previous == .idle &&
+            (try? routes.playbackValidateEndpoints()) != nil
+        var state = try observation(routes: routes, baseline: inputs.baseline,
+                                    context: &context, diagnostic: &diagnostic)
+        if timing.pairRejected, routes.playback?.observedDrift == true, case .shared = state { state = nil }
+        updatePlayerProof(&player, state: state, routes: routes, context: context, diagnostic: &diagnostic)
+        diagnostic.processObservations = nil
+        let needsFormats = state != nil && context.canContinue && isMacAudio &&
+            !context.defaultsFailed && routes.playback?.observedDrift != true &&
+            (context.creditAllowed || player != nil)
+        let formatsMatch = needsFormats &&
+            inputFormatsMatch(routes: routes, baseline: inputs.baseline, diagnostic: &diagnostic)
+        let time = context.now()
+        guard time.isFinite, time >= timing.before else { throw Problem.invalidClock }
+        recordTiming(&diagnostic, poll: timing.poll, state: state, before: timing.before, time: time)
+        return Sample(state: state, time: time, formatsMatch: formatsMatch, pairValid: pairValid)
+    }
+
     func wait(
         routes: SilentRoutes, baseline: SilentRoutes.Snapshot, context: inout Context,
         event: (String, String) throws -> Void
@@ -369,51 +338,63 @@ extension ListeningRelease {
         let inputs = Inputs(routes: routes, baseline: baseline)
         var diagnostic = ReleaseDiagnostic()
         do {
-            let start = context.now()
-            guard start.isFinite, start >= 0 else { throw Problem.invalidClock }
-            var poll = Poll(start: start)
-            var creditPoll = Poll(start: start)
-            var nextProgress = start + 1
-            var pairRejected = false
-            try event("releasing", "Waiting for selected routes to release.")
-            while true {
-                let before = context.now()
-                try poll.validate(before)
-                recordSample(&diagnostic, poll: poll, before: before)
-                var state = try observation(
-                    routes: routes, baseline: baseline, context: &context, diagnostic: &diagnostic)
-                if pairRejected, routes.playback?.observedDrift == true, case .shared = state {
-                    state = nil
-                }
-                let formatsMatch = state != nil && context.canContinue && context.creditAllowed && isMacAudio &&
-                    !context.defaultsFailed && routes.playback?.observedDrift != true &&
-                    inputFormatsMatch(routes: routes, baseline: baseline, diagnostic: &diagnostic)
-                let time = context.now()
-                guard time.isFinite, time >= before else { throw Problem.invalidClock }
-                recordTiming(&diagnostic, poll: poll, state: state, before: before, time: time)
-                let creditStable = try creditPoll.observe(formatsMatch ? state : nil, at: time)
-                if try poll.observe(state, at: time) {
-                    let moved = routes.playback?.observedDrift == true
-                    if moved, case .shared = state,
-                       try !validateBoundary(Boundary(state: state, time: time, before: before), inputs: inputs,
-                                             context: &context, poll: &poll, diagnostic: &diagnostic) {
-                        pairRejected = true
-                        continue
-                    }
-                    let result = Completion(state: state, moved: moved,
-                                            creditTime: creditStable && time - before <= 0.25 ? time : nil)
-                    try complete(result, inputs: inputs, context: context, event: event)
-                    return
-                }
-                if time >= nextProgress {
-                    try event("releasing", "Still waiting for selected routes to release.")
-                    nextProgress = time + 1
-                }
-                context.sleep(min(0.125, 8 - (time - start)))
-            }
+            try pollRelease(inputs: inputs, context: &context, diagnostic: &diagnostic, event: event)
         } catch {
             reportFailure(error, diagnostic: &diagnostic, context: context, routes: routes, event: event)
+            if context.leavingConversation && isMacAudio {
+                try? event("mediaReturnDiagnostic",
+                           "stage=release reason=\(diagnostic.mediaReason ?? diagnostic.reason)")
+            }
             throw error
+        }
+    }
+
+    private func pollRelease(
+        inputs: Inputs, context: inout Context, diagnostic: inout ReleaseDiagnostic,
+        event: (String, String) throws -> Void
+    ) throws {
+        let start = context.now()
+        guard start.isFinite, start >= 0 else { throw Problem.invalidClock }
+        var poll = Poll(start: start)
+        var creditPoll = Poll(start: start)
+        var nextProgress = start + 1
+        var pairRejected = false
+        try event("releasing", "Waiting for selected routes to release.")
+        let eligible = context.leavingConversation && isMacAudio
+        var player = initialPlayerProof(eligible: eligible, routes: inputs.routes,
+                                        context: context, diagnostic: &diagnostic)
+        while true {
+            let before = context.now()
+            try poll.validate(before)
+            recordSample(&diagnostic, poll: poll, before: before)
+            let timing = SampleTiming(poll: poll, pairRejected: pairRejected, before: before)
+            let sample = try sample(inputs: inputs, context: &context, diagnostic: &diagnostic,
+                                    timing: timing, player: &player)
+            let state = sample.state, time = sample.time
+            let creditStable = try creditPoll.observe(
+                sample.formatsMatch && context.creditAllowed ? state : nil, at: time)
+            if try poll.observe(state, at: time) {
+                let moved = inputs.routes.playback?.observedDrift == true
+                if moved, case .shared = state,
+                   try !validateBoundary(Boundary(state: state, time: time, before: before), inputs: inputs,
+                                         context: &context, poll: &poll, diagnostic: &diagnostic) {
+                    pairRejected = true
+                    continue
+                }
+                let result = sample.completion(before: before, creditStable: creditStable, moved: moved,
+                                               defaultsFailed: context.defaultsFailed, player: player)
+                try complete(result, inputs: inputs, context: context, event: event)
+                if eligible {
+                    let reason = sample.mediaReason(before: before, completion: result, diagnostic: diagnostic)
+                    try? event("mediaReturnDiagnostic", "stage=release reason=\(reason)")
+                }
+                return
+            }
+            if time >= nextProgress {
+                try event("releasing", "Still waiting for selected routes to release.")
+                nextProgress = time + 1
+            }
+            context.sleep(min(0.125, 8 - (time - start)))
         }
     }
 }

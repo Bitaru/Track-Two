@@ -107,7 +107,7 @@ struct ListeningReadiness {
         }
 
         mutating func validate(_ time: Double) throws {
-            guard time.isFinite, time >= previous else {
+            guard time.isFinite, time >= 0, time >= previous else {
                 throw IndependentCapture.Problem.unavailable("Invalid readiness clock")
             }
             guard time - start <= 8 else {
@@ -143,6 +143,37 @@ struct ListeningReadiness {
         return selected.map(Identity.init)
     }
 
+    private func validateFirstReturn(routes: SilentRoutes, before: Double, time: Double, wasObserved: Bool) throws {
+        guard time.isFinite, time >= before else {
+            routes.mediaReturnReason = "invalidClock"
+            throw IndependentCapture.Problem.unavailable("Invalid readiness clock")
+        }
+        guard !wasObserved, routes.mediaReturnObserved,
+              let released = routes.pendingMediaReturn?.shared.idleReleaseTime else { return }
+        guard released.isFinite, released >= 0, before >= released, time >= released else {
+            routes.mediaReturnReason = "invalidClock"
+            throw IndependentCapture.Problem.unavailable("Invalid readiness clock")
+        }
+        guard time - released <= 2 else {
+            routes.routeFailure = "busy"
+            routes.mediaReturnReason = "lateFirstReturn"
+            throw SilentRoutes.Blocked.busy
+        }
+    }
+
+    private func creditTime(
+        current: Reading, poll: Poll, time: Double, freshRequired: Bool, releaseCredit: ListeningRelease.Credit?
+    ) -> (Double?, Bool) {
+        let releaseReady = !freshRequired && poll.baseline == nil && releaseCredit.map {
+            poll.start >= $0.time && time >= poll.start && time - $0.time <= Self.maxGap &&
+                current.snapshot == $0.baseline && current.sharedOutput == $0.shared
+        } == true
+        let credit: Double? = releaseReady ? time - Self.stable :
+            (!freshRequired && reading == current && poll.start >= last && time - last <= Self.maxGap
+                ? max(since, poll.start - Self.stable) : nil)
+        return (credit, releaseReady)
+    }
+
     func wait(
         binding: (routes: SilentRoutes, endpoints: [String: Endpoint]), now: () -> Double,
         sleep: (Double) -> Void, cancelled: () -> Bool, event: (String, String) throws -> Void,
@@ -151,32 +182,32 @@ struct ListeningReadiness {
         let identities = try selection(binding)
         let start = now()
         guard start.isFinite, start >= 0 else {
+            binding.routes.mediaReturnReason = "invalidClock"
             throw IndependentCapture.Problem.unavailable("Invalid readiness clock")
         }
         var poll = Poll(start: start)
         let freshRequired = binding.routes.sharedOutput?.requiresPairValidation == true
+            || binding.routes.pendingMediaReturn != nil
         var nextHeartbeat = start
         while true {
             if cancelled() { throw IndependentCapture.Problem.cancelled }
             let before = now()
-            try poll.validate(before)
+            try validatePoll(&poll, time: before, routes: binding.routes)
+            let wasObserved = binding.routes.mediaReturnObserved
+            let wasWaiting = binding.routes.mediaReturnWaiting
             let snapshot = try binding.routes.inspect(aInput: false, bInput: false, aOutput: false, bOutput: false)
             let time = now()
-            guard time.isFinite, time >= before else {
-                throw IndependentCapture.Problem.unavailable("Invalid readiness clock")
+            try validateFirstReturn(routes: binding.routes, before: before, time: time, wasObserved: wasObserved)
+            if wasObserved != binding.routes.mediaReturnObserved || wasWaiting != binding.routes.mediaReturnWaiting {
+                poll.baseline = nil
             }
             let current = Reading(identities: identities, defaults: binding.routes.initialDefaults, snapshot: snapshot,
                                   sharedOutput: binding.routes.sharedOutput != nil)
-            let releaseReady = !freshRequired && poll.baseline == nil && releaseCredit.map {
-                start >= $0.time && time >= start && time - $0.time <= Self.maxGap &&
-                    snapshot == $0.baseline && (binding.routes.sharedOutput != nil) == $0.shared
-            } == true
-            let credit: Double? = releaseReady ? time - Self.stable :
-                (!freshRequired && reading == current && start >= last && time - last <= Self.maxGap
-                    ? max(since, start - Self.stable) : nil)
-            let ready = try poll.observe(current, at: time, credit: credit)
+            let (credit, releaseReady) = creditTime(
+                current: current, poll: poll, time: time, freshRequired: freshRequired, releaseCredit: releaseCredit)
+            let ready = try observePoll(&poll, current: current, time: time, credit: credit, routes: binding.routes)
             if cancelled() { throw IndependentCapture.Problem.cancelled }
-            if ready {
+            if ready && !binding.routes.mediaReturnWaiting {
                 if releaseReady { credited() }
                 return snapshot
             }
@@ -185,6 +216,22 @@ struct ListeningReadiness {
                 nextHeartbeat = time + 0.5
             }
             sleep(Self.interval)
+        }
+    }
+
+    private func validatePoll(_ poll: inout Poll, time: Double, routes: SilentRoutes) throws {
+        do { try poll.validate(time) } catch {
+            routes.mediaReturnReason = !time.isFinite || time < 0 || time < poll.previous ? "invalidClock" : "timeout"
+            throw error
+        }
+    }
+
+    private func observePoll(
+        _ poll: inout Poll, current: Reading, time: Double, credit: Double?, routes: SilentRoutes
+    ) throws -> Bool {
+        do { return try poll.observe(current, at: time, credit: credit) } catch {
+            routes.mediaReturnReason = !time.isFinite || time < 0 || time < poll.previous ? "invalidClock" : "timeout"
+            throw error
         }
     }
 }

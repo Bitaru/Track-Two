@@ -9,9 +9,14 @@ final class ConversationSwitchFixture {
     var defaults = AudioDefaults(input: 11, output: 13, systemOutput: 12)
     var owner: Int32 = 2
     var unexpectedWorkerOutput = false
+    var voiceOutput: UInt32?
     var hiddenOutput: UInt32?
     var events: [(String, String)] = []
+    var processObservations: (() throws -> [ListeningRelease.ProcessObservation])?
+    var onEvent: (String, String) -> Void = { _, _ in }
+    var isCancelled: () -> Bool = { false }
     lazy var release = ListeningRelease(processes: { [unowned self] in
+        if let processObservations = self.processObservations { return try processObservations() }
         let running = self.bridge.silent.sinks.filter(\.running).map(\.id)
         let devices = self.unexpectedWorkerOutput ? [self.defaults.output] : running
         return [
@@ -30,11 +35,14 @@ final class ConversationSwitchFixture {
         events.removeAll()
         bridge.defaultsOverride = { [unowned self] in self.defaults }
         let transport = try bridge.transport()
-        transport.routes.startupProbe = StartupRouteProbe(isBuiltIn: { _ in false }, profile: { _ in .media })
+        transport.routes.startupProbe = StartupRouteProbe(isBuiltIn: { _ in false }, profile: { [unowned self] id in
+            id == self.voiceOutput ? .voice : .media
+        })
         transport.routes.playbackHidden = { [unowned self] in $0 == self.hiddenOutput }
         return try transport.runListening(
             options: .init(conversation: conversation, readiness: .init(), release: release),
-            event: { self.events.append(($0, $1)) }, cancelled: { false }, body: body)
+            event: { self.events.append(($0, $1)); self.onEvent($0, $1) },
+            cancelled: { self.isCancelled() }, body: body)
     }
 
     func switchFrom(conversation: Bool) throws {
@@ -63,7 +71,7 @@ final class ConversationSwitchFixture {
                 let target = AudioDefaults(input: fromB ? 10 : 11, output: fromB ? 12 : 13, systemOutput: 13)
                 if warmup {
                     var changed = false
-                    fixture.bridge.onSinkStart = { _ in
+                    fixture.bridge.onSinkStart = { [unowned fixture] _ in
                         if !changed { changed = true; fixture.defaults = target }
                     }
                 }

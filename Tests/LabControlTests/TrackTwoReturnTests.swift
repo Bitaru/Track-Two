@@ -222,7 +222,11 @@ import Testing
         let expected: TrackTwoHome.Mode
         let notice: Bool
     }
+    let route = ListeningOperation.preflightFailure(issue: .route, recovered: true)
+    let unconfirmed = ListeningOperation.preflightFailure(issue: .route, recovered: false)
     let cases: [Case] = [
+        .init(outcome: route.0, reason: route.1, exit: nil, expected: .interrupted, notice: true),
+        .init(outcome: unconfirmed.0, reason: unconfirmed.1, exit: nil, expected: .uncertain, notice: true),
         .init(outcome: .failed, reason: ListeningSelection.Feedback.reconnect,
               exit: nil, expected: .interrupted, notice: true),
         .init(outcome: .pending, reason: ListeningSelection.Feedback.audioPermission,
@@ -239,6 +243,11 @@ import Testing
         #expect(!TrackTwoLaunchPolicy.openDirectly(mode: status.mode, visible: true, valid: true))
         if scenario.exit == .permissionLost {
             #expect(status.message == ListeningSelection.Feedback.microphonePermission)
+        }
+        if scenario.reason == route.1 {
+            #expect(status.message.contains("playback paused") && status.message.contains("sharing starts"))
+        } else if scenario.reason == unconfirmed.1 {
+            #expect(status.message == ListeningSelection.Feedback.releaseRecovery)
         }
     }
 }

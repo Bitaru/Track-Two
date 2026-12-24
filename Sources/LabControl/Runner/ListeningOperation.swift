@@ -339,7 +339,7 @@ extension ListeningOperation {
         let message: String
         switch issue {
         case .timing: message = "Audio monitoring fell behind. Pause playback."
-        case .route: message = "The audio route changed. Pause playback and check the selected devices."
+        case .route: message = ListeningSelection.Feedback.routeUnavailable
         case .cleanup: message = "Audio output cleanup failed. Pause playback."
         default:
             message = inputFailure?.diagnostic

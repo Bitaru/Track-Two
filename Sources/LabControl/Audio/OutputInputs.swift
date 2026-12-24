@@ -373,6 +373,7 @@ extension OutputMonitor {
             try sampleInputBAndStreams(inputs, snapshot: before)
             sampledAt = transport.now()
         }
+        if listening { transport.routes.beginPlayerTransition(first: first, now: transport.now) }
         try check()
         if restartB {
             try transport.routes.validateRestartFormats(inspect())

@@ -135,6 +135,18 @@ import Testing
     let active = returned(.pending, ListeningSelection.Feedback.bluetoothPermission, nil, started: true)
     #expect(active.mode == .interrupted && active.notice)
     #expect(blocked.message == ListeningSelection.Feedback.bluetoothPermission)
+    let ownership = ListeningOperation.failure(ListeningArbitration.Problem.ownership)
+    let ownershipReturn = returned(ownership.0, ownership.1, nil, visible: true, started: false)
+    #expect(ownership.0 == .pending)
+    #expect(ownershipReturn.mode == .blocked && ownershipReturn.present && !ownershipReturn.notice)
+    #expect(ListeningSelection.Feedback.approved.contains(ownershipReturn.message))
+    #expect(ownershipReturn.message != ListeningSelection.Feedback.reconnect)
+    #expect(ownershipReturn.message.contains("Pause playback"))
+    #expect(ownershipReturn.message.contains("other devices"))
+    #expect(ownershipReturn.message.contains("Control Center"))
+    #expect(ownershipReturn.message.contains("select one pair"))
+    #expect(!TrackTwoLaunchPolicy.openDirectly(mode: ownershipReturn.mode, visible: true, valid: true))
+
     let unsafe = returned(.error, Controller.listenReleaseFailure, .changePair)
     #expect(unsafe.mode == .uncertain && unsafe.exit == nil && unsafe.notice)
     let idle = returned(.timedOut, ListeningSelection.Feedback.startTimeout, nil, visible: true, started: false)
@@ -159,6 +171,23 @@ import Testing
         #expect(missing.outcome == .error)
         #expect(status.mode == .uncertain && status.notice && !status.present && status.exit == nil)
         #expect(status.message == Controller.listenReleaseFailure)
+        #expect(!TrackTwoLaunchPolicy.openDirectly(mode: status.mode, visible: true, valid: true))
+    }
+    let ownership = ListeningOperation.failure(ListeningArbitration.Problem.ownership)
+    let unsafe = ListeningOperation.failure(ListeningArbitration.Problem.unsafe)
+    for (outcome, limitation, expectedMessage) in [
+        (ownership.0, ListeningSelection.Feedback.releaseWarning, ListeningSelection.Feedback.releaseRecovery),
+        (unsafe.0, unsafe.1, ListeningSelection.Feedback.unsafe),
+        (ownership.0, Controller.listenReleaseFailure, Controller.listenReleaseFailure)
+    ] {
+        let result = RunResult(request: store.request, requestHash: store.manifest.requestHash,
+                               complete: true, outcome: outcome, limitations: [ownership.1, limitation])
+        let classified = Controller.classifiedResult(result, store: store, stopOutcome: nil,
+                                                     deadlineExpired: false)
+        let receipt = TrackTwoReceipt(runID: result.runID, visible: true, started: false, exit: nil)
+        let status = TrackTwoReturn(result: classified, receipt: receipt)
+        #expect(status.mode == .uncertain && status.present && status.notice && status.exit == nil)
+        #expect(status.message == expectedMessage && status.message != ownership.1)
         #expect(!TrackTwoLaunchPolicy.openDirectly(mode: status.mode, visible: true, valid: true))
     }
     for outcome in [RunOutcome.passed, .cancelled, .failed] {

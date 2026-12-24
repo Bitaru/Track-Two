@@ -1,6 +1,45 @@
 import ConversationCore
 import Foundation
 
+extension ArbitrationSession {
+    func probeOutput(end: TimeInterval) throws -> (RunOutcome, String)? {
+        if !bothInitiallyVirtual {
+            let target: ArbiterOutput.Target = initial.aProfile == .virtual ? .pairA : .pairB
+            return try runOutput(target: target, end: end)
+        }
+
+        let sampled = try outputSample(target: nil)
+        if let failure = sampled.1 { return failure }
+        guard let routes = sampled.0 else { return (.failed, "Selected output was unavailable.") }
+        let first: ArbiterOutput.Target = previousDefaults.output == routes.bOutput.id ? .pairB : .pairA
+        let second: ArbiterOutput.Target = first == .pairA ? .pairB : .pairA
+        var current = routes
+        for index in 0..<2 {
+            let target = index == 0 ? first : second
+            if target.physical(current) { continue }
+            if environment.now() >= end {
+                return stop() ?? (.pending, "Arbitration window ended before output started.")
+            }
+            if let failure = try runOutput(target: target, end: end) { return failure }
+            let checked = try outputSample(target: nil)
+            if let failure = checked.1 { return failure }
+            guard let checkedRoutes = checked.0, target.physical(checkedRoutes) else {
+                return (.pending, "Selected output remained virtual after arbitration.")
+            }
+            current = checkedRoutes
+        }
+        return nil
+    }
+
+    private func runOutput(target: ArbiterOutput.Target, end: TimeInterval) throws -> (RunOutcome, String)? {
+        try ArbiterOutput(
+            target: target, end: end, now: environment.now, pump: environment.pump,
+            makeSink: environment.makeSink, event: event,
+            sample: { try self.outputSample(target: $0) }
+        ).run()
+    }
+}
+
 enum ArbiterMode: String {
     case observe = "arbitrate-audio"
     case silentOutput = "arbitrate-output"
@@ -64,6 +103,9 @@ struct ArbiterOutput {
         func endpoint(_ routes: RouteSnapshot) -> RouteEndpoint {
             self == .pairA ? routes.aOutput : routes.bOutput
         }
+        func physical(_ routes: RouteSnapshot) -> Bool {
+            ArbiterRoutes.physical(self == .pairA ? routes.aProfile : routes.bProfile)
+        }
     }
 
     typealias Outcome = (RunOutcome, String)
@@ -88,7 +130,7 @@ struct ArbiterOutput {
         guard let routes = first.0, let id = target.endpoint(routes).id else {
             return (.failed, "Selected output was unavailable.")
         }
-        if ArbiterRoutes.ready(routes) { return nil }
+        if target.physical(routes) { return nil }
         let result = try withSink(id: id, outputEnd: outputEnd)
         let outcome = try result.result.get()
         if !result.started { return outcome }
@@ -135,7 +177,7 @@ struct ArbiterOutput {
             return Execution(started: false, stopFailed: false,
                              result: .success((.failed, "Selected output changed before starting.")))
         }
-        if ArbiterRoutes.ready(routes) {
+        if target.physical(routes) {
             return Execution(started: false, stopFailed: false, result: .success(nil))
         }
         if now() >= outputEnd {
@@ -185,17 +227,13 @@ struct ArbiterOutput {
             do { totals = try sink.snapshot() } catch { return try invalidProgress() }
             guard valid(totals, previous: previous) else { return try invalidProgress() }
             previous = totals
-            var physical = observation.0.map {
-                ArbiterRoutes.physical($0.aProfile) && ArbiterRoutes.physical($0.bProfile)
-            } ?? false
+            var physical = observation.0.map { target.physical($0) } ?? false
             if now() - heartbeat >= 1 || now() >= outputEnd || physical {
                 try event("outputProgress", "Output callbacks: \(totals.callbacks); frames: \(totals.frames).")
                 heartbeat = now()
                 let checked = try sample(id)
                 if let failure = checked.1 { return failure }
-                physical = checked.0.map {
-                    ArbiterRoutes.physical($0.aProfile) && ArbiterRoutes.physical($0.bProfile)
-                } ?? false
+                physical = checked.0.map { target.physical($0) } ?? false
             }
             if physical && (totals.frames > 0 || now() < outputEnd) {
                 return nil

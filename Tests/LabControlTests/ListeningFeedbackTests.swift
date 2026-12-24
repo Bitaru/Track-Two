@@ -44,6 +44,12 @@ import Testing
     #expect(stopped.0 == .cancelled)
 }
 
+@Test func t60ListeningUnsafeOutranksTimeoutAndStop() {
+    let unsafe = ListeningOperation.failure(ListeningArbitration.Problem.unsafe,
+                                             timedOut: true, cancelled: true)
+    #expect(unsafe.0 == .error && unsafe.1 == ListeningSelection.Feedback.unsafe)
+}
+
 @Test func t60ListeningProblemsUseApprovedDistinctFeedback() {
     let cases: [(MacAudioSession.Problem, String)] = [
         (.stalled, ListeningSelection.Feedback.stalled),

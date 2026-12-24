@@ -61,6 +61,11 @@ struct TrackTwoHome: View {
 
     var showsOutputWarning: Bool { mode == .interrupted || mode == .uncertain }
 
+    var showsMessage: Bool {
+        !message.isEmpty && mode != .retry
+            && (setup.canContinue || (message != Feedback.reconnect && message != Feedback.ownership))
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             TrackTwoHeader(status: status, state: mode.needsAttention ? .attention : .idle, settings: settings)
@@ -70,7 +75,7 @@ struct TrackTwoHome: View {
             HeadphoneIdentityRow(setup: setup, listener: 2, editable: mode != .uncertain)
             Divider()
             if showsOutputWarning { outputWarning }
-            if !message.isEmpty && mode != .retry && (setup.canContinue || message != Feedback.reconnect) {
+            if showsMessage {
                 Text(message).font(.body).fixedSize(horizontal: false, vertical: true)
             }
             actions

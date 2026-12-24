@@ -2,7 +2,7 @@ import ConversationCore
 import Foundation
 
 struct ListeningArbitration {
-    enum Problem: Error { case reconnect, authorization, unsafe }
+    enum Problem: Error { case reconnect, authorization, ownership, unsafe }
 
     let selection: Selection
     let initial: RouteSnapshot
@@ -27,7 +27,7 @@ struct ListeningArbitration {
                         return try perform(routes, defaults: defaults, completion: completion,
                                            cancelled: cancel, body: body)
                     case let .stopped(outcome):
-                        throw stoppedProblem(outcome)
+                        throw stoppedProblem(outcome, session: session)
                     }
                 }
                 environment.leave()
@@ -42,11 +42,21 @@ struct ListeningArbitration {
         }
     }
 
-    private func stoppedProblem(_ outcome: (RunOutcome, String)) -> Error {
+    private func stoppedProblem(_ outcome: (RunOutcome, String), session: ArbitrationSession) -> Error {
         if outcome.0 == .failed { return Problem.unsafe }
         if outcome.0 == .cancelled { return IndependentCapture.Problem.cancelled }
         if !environment.authorized() { return Problem.authorization }
-        if outcome.0 == .pending || outcome.0 == .timedOut { return Problem.reconnect }
+        if outcome.0 == .pending || outcome.0 == .timedOut {
+            guard environment.connected(selection) else { return Problem.reconnect }
+            let routes = environment.sample(selection)
+            if routes == session.lastReported,
+               ArbiterRoutes.validOutputTransition(routes, initial: initial, target: nil),
+               routes.aProfile == .virtual || routes.bProfile == .virtual,
+               (try? environment.defaults()) == session.previousDefaults {
+                return Problem.ownership
+            }
+            return Problem.reconnect
+        }
         return Problem.unsafe
     }
 

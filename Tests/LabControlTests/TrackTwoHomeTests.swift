@@ -58,6 +58,14 @@ var t61SnapshotIcon: URL? {
     #expect(one.status == "Waiting for another pair")
     #expect(three.status == "Choose headphones")
     #expect(missing.status == "Headphones disconnected")
+    let ownership = ListeningSelection.Feedback.ownership
+    let blocked = TrackTwoHome(mode: .blocked, setup: setup, message: ownership,
+                               open: {}, settings: {}, dismiss: {}, quit: {})
+    let disconnected = TrackTwoHome(mode: .blocked, setup: t61MissingSetup(), message: ownership,
+                                    open: {}, settings: {}, dismiss: {}, quit: {})
+    #expect(blocked.status == "Sharing could not start")
+    #expect(blocked.showsMessage && !disconnected.showsMessage)
+    #expect(ownership.contains("Control Center > Sound"))
 }
 
 @Test @MainActor func t61HomeSnapshots() throws {
@@ -89,6 +97,9 @@ var t61SnapshotIcon: URL? {
                  message: ListeningSelection.Feedback.reconnect),
         Scenario(name: "audio-access", mode: .blocked, setup: t61Setup(["Alex’s AirPods Pro", "Sam’s AirPods"]),
                  message: ListeningSelection.Feedback.audioPermission),
+        Scenario(name: "ownership", mode: .blocked,
+                 setup: t61Setup(["Alex’s AirPods Pro", "Sam’s AirPods"], selected: 2),
+                 message: ListeningSelection.Feedback.ownership),
         Scenario(name: "retry", mode: .retry, setup: t61Setup(["Alex", "Sam"], selected: 2),
                  message: "Sharing didn’t start."),
         Scenario(name: "uncertain", mode: .uncertain, setup: t61Setup(["Alex", "Sam"], selected: 2),

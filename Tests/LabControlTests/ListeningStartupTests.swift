@@ -17,8 +17,8 @@ private func startupDevices() -> [Endpoint] {
     }
 }
 
-private func startup(_ fixture: ArbiterFixture, inventory: @escaping () throws -> [Endpoint] = startupDevices,
-                     permission: @escaping () throws -> Void = {}) throws -> ListeningStartup {
+func startup(_ fixture: ArbiterFixture, inventory: @escaping () throws -> [Endpoint] = startupDevices,
+             permission: @escaping () throws -> Void = {}) throws -> ListeningStartup {
     let environment = fixture.environment(mode: .silentOutput)
     return ListeningStartup(selection: ArbiterFixture.selection,
         binding: ListeningBinding(endpoints: try ArbiterFixture.selection.resolve(in: startupDevices()),
@@ -55,16 +55,13 @@ private func startup(_ fixture: ArbiterFixture, inventory: @escaping () throws -
 }
 
 @Test func t60ListeningStartupRejectsUnsafeInitialRoutes() throws {
-    let bothVirtual = RouteSnapshot(aInput: ArbiterFixture.visible(11), aOutput: ArbiterFixture.visible(12),
-        bInput: ArbiterFixture.visible(21), bOutput: ArbiterFixture.visible(22),
-        aProfile: .virtual, bProfile: .virtual, bIsDefaultOutput: true)
     let unknown = RouteSnapshot(aInput: ArbiterFixture.visible(11), aOutput: ArbiterFixture.visible(12),
         bInput: ArbiterFixture.visible(21), bOutput: ArbiterFixture.visible(22),
         aProfile: .unknown, bProfile: .voice, bIsDefaultOutput: true)
     let busy = RouteSnapshot(aInput: ArbiterFixture.visible(11, idle: false), aOutput: ArbiterFixture.visible(12),
         bInput: ArbiterFixture.visible(21), bOutput: ArbiterFixture.visible(22),
         aProfile: .virtual, bProfile: .voice, bIsDefaultOutput: true)
-    for route in [ArbiterFixture.hiddenA, bothVirtual, unknown, busy] {
+    for route in [ArbiterFixture.hiddenA, unknown, busy] {
         let fixture = try ArbiterFixture()
         fixture.initial = route
         let helper = try startup(fixture)

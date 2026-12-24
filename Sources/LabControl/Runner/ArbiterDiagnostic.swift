@@ -24,6 +24,7 @@ final class ArbitrationSession {
     var captureEventError: Error?
     var lastCaptureCheck = -Double.infinity
     var pinnedInitial: RouteSnapshot?
+    private var validatedOutput: RouteSnapshot?
 
     init(selection: Selection, deadline: TimeInterval, cancelled: @escaping () -> Bool,
          event: @escaping (String, String) throws -> Void, environment: ArbiterEnvironment) {
@@ -76,7 +77,7 @@ final class ArbitrationSession {
         let acceptable: Bool
         switch mode {
         case .observe: acceptable = ArbiterRoutes.preflightRoutes(initial)
-        case .silentOutput: acceptable = ArbiterRoutes.outputPreflight(initial)
+        case .silentOutput: acceptable = ArbiterRoutes.outputPreflight(initial, allowBothVirtual: pinnedInitial != nil)
         case .hiddenRecovery: acceptable = ArbiterRoutes.hiddenPreflight(initial)
         case .directHidden: acceptable = false
         }
@@ -159,7 +160,7 @@ final class ArbitrationSession {
         let routes = environment.sample(selection)
         try reportChange(routes)
         guard mode == .observe ? ArbiterRoutes.validTransition(routes, initial: initial)
-            : ArbiterRoutes.validOutputTransition(routes, initial: initial, target: nil) else {
+            : ArbiterRoutes.validOutputTransition(routes, initial: validatedOutput ?? initial, target: nil) else {
             return SampleResult(failure: (.failed, "Selected routes became unavailable or ambiguous."))
         }
         guard let defaults = try? environment.defaults() else {
@@ -169,6 +170,7 @@ final class ArbitrationSession {
         if mode == .silentOutput && !changes.allSatisfy({ matches($0, routes: routes) }) {
             return SampleResult(failure: (.failed, "Audio defaults changed to an unrelated destination."))
         }
+        if bothInitiallyVirtual { validatedOutput = routes }
         let callback = completion.value
         guard callback.count <= 1 else {
             return SampleResult(failure: (.failed, "Arbitration completion was ambiguous."))
@@ -230,7 +232,7 @@ extension ArbitrationSession {
         if let result = outputSafety() { return (nil, result) }
         let routes = environment.sample(selection)
         try reportChange(routes)
-        guard ArbiterRoutes.validOutputTransition(routes, initial: initial, target: target) else {
+        guard ArbiterRoutes.validOutputTransition(routes, initial: validatedOutput ?? initial, target: target) else {
             return (nil, (.failed, "Selected output routes became unavailable, busy or ambiguous."))
         }
         guard let defaults = try? environment.defaults() else {
@@ -247,6 +249,7 @@ extension ArbitrationSession {
             }
             if let result = outputSafety() { return (nil, result) }
         }
+        if bothInitiallyVirtual { validatedOutput = routes }
         return (routes, nil)
     }
 
@@ -259,13 +262,8 @@ extension ArbitrationSession {
         return nil
     }
 
-    func probeOutput(end: TimeInterval) throws -> (RunOutcome, String)? {
-        let target: ArbiterOutput.Target = initial.aProfile == .virtual ? .pairA : .pairB
-        return try ArbiterOutput(
-            target: target, end: end, now: environment.now, pump: environment.pump,
-            makeSink: environment.makeSink, event: event,
-            sample: { try self.outputSample(target: $0) }
-        ).run()
+    var bothInitiallyVirtual: Bool {
+        pinnedInitial != nil && initial.aProfile == .virtual && initial.bProfile == .virtual
     }
 
     func capture(routes: RouteSnapshot, baseline: AudioDefaults) throws -> (RunOutcome, String) {

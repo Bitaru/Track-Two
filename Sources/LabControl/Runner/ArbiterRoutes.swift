@@ -33,13 +33,14 @@ enum ArbiterRoutes {
         return aHidden != bHidden && preflightRoutes(snapshot)
     }
 
-    static func outputPreflight(_ snapshot: RouteSnapshot) -> Bool {
+    static func outputPreflight(_ snapshot: RouteSnapshot, allowBothVirtual: Bool = false) -> Bool {
         let routes = endpoints(snapshot)
         let ids = routes.compactMap(\.id)
         return routes.allSatisfy { $0.state == .visible && $0.id != nil && $0.id != 0 && $0.idle == true }
             && ids.count == 4 && Set(ids).count == 4
             && ((snapshot.aProfile == .virtual && physical(snapshot.bProfile))
-                || (snapshot.bProfile == .virtual && physical(snapshot.aProfile)))
+                || (snapshot.bProfile == .virtual && physical(snapshot.aProfile))
+                || (allowBothVirtual && snapshot.aProfile == .virtual && snapshot.bProfile == .virtual))
     }
 
     static func validOutputTransition(_ snapshot: RouteSnapshot, initial: RouteSnapshot, target: UInt32?) -> Bool {

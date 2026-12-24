@@ -292,17 +292,23 @@ extension ListeningOperation {
                 issue: preflight.issue, recovered: preflight.recovered, inputFailure: preflight.inputFailure)
         }
         if let approval = approvalFailure(error) { return approval }
+        if let problem = error as? ListeningArbitration.Problem { return arbitrationFailure(problem) }
         switch error {
-        case is Selection.Problem, is SilentRoutes.Blocked, ListeningArbitration.Problem.reconnect:
+        case is Selection.Problem, is SilentRoutes.Blocked:
             return (.pending, ListeningSelection.Feedback.reconnect)
-        case ListeningArbitration.Problem.authorization:
-            return (.pending, ListeningSelection.Feedback.bluetoothPermission)
-        case ListeningArbitration.Problem.unsafe:
-            return (.error, ListeningSelection.Feedback.unsafe)
         case let problem as MacAudioSession.Problem: return sessionFailure(problem)
         case is ListeningClip.Problem: return (.failed, "Select a supported unprotected stereo audio file.")
         case IndependentCapture.Problem.cancelled: return (.cancelled, "Listening cancelled.")
         default: return (.error, "Listening could not start or complete. Check the selected audio and routes.")
+        }
+    }
+
+    private static func arbitrationFailure(_ problem: ListeningArbitration.Problem) -> (RunOutcome, String) {
+        switch problem {
+        case .reconnect: return (.pending, ListeningSelection.Feedback.reconnect)
+        case .authorization: return (.pending, ListeningSelection.Feedback.bluetoothPermission)
+        case .ownership: return (.pending, ListeningSelection.Feedback.ownership)
+        case .unsafe: return (.error, ListeningSelection.Feedback.unsafe)
         }
     }
 

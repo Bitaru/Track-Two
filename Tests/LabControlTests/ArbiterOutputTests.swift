@@ -151,6 +151,12 @@ private func busyOutput(_ participantB: Bool = false) -> RouteSnapshot {
 }
 
 @Test func t40ArbiterOutputRequiresPreflightAndCallback() throws {
+    let bothVirtual = try outputFixture()
+    bothVirtual.initial = RouteSnapshot(aInput: ArbiterFixture.visible(11), aOutput: ArbiterFixture.visible(12),
+        bInput: ArbiterFixture.visible(21), bOutput: ArbiterFixture.visible(22),
+        aProfile: .virtual, bProfile: .virtual, bIsDefaultOutput: true)
+    #expect(try bothVirtual.run(mode: .silentOutput).0 == .pending)
+    #expect(bothVirtual.submitted == 0 && bothVirtual.sinkStarts == 0 && bothVirtual.captures == 0)
     let hidden = try outputFixture()
     hidden.initial = ArbiterFixture.hiddenA
     #expect(try hidden.run(mode: .silentOutput).0 == .pending)

@@ -24,7 +24,9 @@ struct ListeningStartup {
                 try body(binding, stop)
             }
         }
-        guard ArbiterRoutes.outputPreflight(initial) else { throw ListeningArbitration.Problem.reconnect }
+        guard ArbiterRoutes.outputPreflight(initial, allowBothVirtual: true) else {
+            throw ListeningArbitration.Problem.reconnect
+        }
         let environment = environment()
         let deadline = environment.now() + 10
         return try ListeningArbitration(selection: selection, initial: initial, environment: environment).run(

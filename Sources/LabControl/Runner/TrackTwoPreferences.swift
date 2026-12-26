@@ -40,6 +40,11 @@ import UserNotifications
         }
     }
 
+    func setListeningModel(_ model: ListeningModel?) {
+        self.model = model
+        if let model { ducking = model.mix.ducking }
+    }
+
     func refreshLogin() {
         guard Bundle.main.bundleURL.pathExtension == "app" else {
             loginStatus = .unsupported

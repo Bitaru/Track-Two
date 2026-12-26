@@ -1,3 +1,4 @@
+import ConversationCore
 import SwiftUI
 
 private struct TrackTwoIconURLKey: EnvironmentKey {
@@ -41,7 +42,7 @@ extension EnvironmentValues {
     var body: some View {
         Image(nsImage: Self.bundled ?? iconURL.flatMap { NSImage(contentsOf: $0) } ?? Self.menuBar)
             .resizable().interpolation(.high).scaledToFit()
-            .frame(width: 32, height: 32).accessibilityHidden(true)
+            .frame(width: 24, height: 24).accessibilityHidden(true)
     }
 }
 
@@ -50,59 +51,95 @@ struct TrackTwoHeader: View {
     let status: String
     let state: State
     let settings: (() -> Void)?
-    @State private var hovering = false
+    var subtitle: String? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
                 TrackTwoIcon()
                 Text("Track Two").font(.system(size: 17, weight: .semibold))
                 Spacer()
                 if let settings {
                     Button(action: settings) {
-                        Image(systemName: "gearshape").font(.system(size: 17))
-                            .frame(width: 30, height: 30).contentShape(Rectangle())
-                            .background(.primary.opacity(hovering ? 0.08 : 0), in: Circle())
+                        Image(systemName: "gearshape").font(.system(size: 16))
+                            .frame(width: 26, height: 24).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).onHover { hovering = $0 }
-                    .accessibilityLabel("Settings").help("Settings")
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Open Settings").help("Settings")
                 }
             }
-            HStack(spacing: 10) {
-                indicator.frame(width: 32).accessibilityHidden(true)
-                Text(status).font(.system(size: 15, weight: .medium))
-                    .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .top, spacing: 8) {
+                if state != .idle {
+                    indicator.frame(width: 18, height: 21).accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(status).font(.system(size: 17, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    if let subtitle { Text(subtitle).font(.callout).foregroundStyle(.secondary) }
+                }
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
     @ViewBuilder private var indicator: some View {
         switch state {
-        case .idle: Circle().fill(.secondary.opacity(0.7)).frame(width: 12, height: 12)
-        case .live: Circle().fill(.green).frame(width: 13, height: 13)
-        case .working: Image(systemName: "hourglass")
-        case .attention: Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 15))
+        case .idle: EmptyView()
+        case .live: Circle().fill(.green).frame(width: 10, height: 10)
+        case .working: ProgressView().controlSize(.small)
+        case .attention: Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
         }
     }
 }
 
+private struct TrackTwoPanelHeightKey: EnvironmentKey {
+    static let defaultValue: CGFloat? = nil
+}
+
+extension EnvironmentValues {
+    var trackTwoPanelHeight: CGFloat? {
+        get { self[TrackTwoPanelHeightKey.self] }
+        set { self[TrackTwoPanelHeightKey.self] = newValue }
+    }
+}
+
 struct TrackTwoSurface: ViewModifier {
+    @Environment(\.trackTwoPanelHeight) private var maximumHeight
     @Environment(\.accessibilityReduceTransparency) private var opaque
     @Environment(\.colorSchemeContrast) private var contrast
-    @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
-        content.padding(18).frame(width: 390, alignment: .leading)
-            .background {
-                if opaque || contrast == .increased {
-                    Color(nsColor: .windowBackgroundColor)
-                } else {
-                    // Keep the popover’s own material visible beneath a cool, low-contrast wash.
-                    LinearGradient(colors: [scheme == .dark ? .white.opacity(0.08) : .indigo.opacity(0.055),
-                                            .blue.opacity(scheme == .dark ? 0.045 : 0.09)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+        let panel = content.padding(18).frame(width: 390, alignment: .leading)
+        Group {
+            if let maximumHeight {
+                ViewThatFits(in: .vertical) {
+                    panel.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { panel }
                 }
+                .frame(maxHeight: maximumHeight, alignment: .top)
+            } else {
+                panel
             }
+        }
+        .background {
+            if opaque || contrast == .increased { Color(nsColor: .windowBackgroundColor) }
+        }
+    }
+}
+
+struct TrackTwoStartHelp: View {
+    let duration: ListeningDuration
+    var alreadyWarned = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            let time = duration == .trial ? "Up to 30 seconds" : "Up to 3 hours"
+            Text("Includes calls and alerts · \(time).")
+            Text(alreadyWarned ? "Resume your player when sharing starts."
+                : "Pause your player before starting. Resume it when sharing starts.")
+        }
+        .font(.callout).foregroundStyle(.secondary)
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -113,11 +150,11 @@ struct TrackTwoAction: View {
 
     var body: some View {
         let button = Button(action: action) {
-            Text(title).font(.system(size: 15, weight: .semibold))
-                .frame(maxWidth: .infinity, minHeight: 30)
+            Text(title).font(.system(size: 13, weight: .semibold))
+                .frame(maxWidth: .infinity, minHeight: 20)
         }.controlSize(.large)
         if prominent {
-            button.buttonStyle(.borderedProminent)
+            button.buttonStyle(.borderedProminent).buttonBorderShape(.roundedRectangle)
         } else {
             button.buttonStyle(.bordered)
         }

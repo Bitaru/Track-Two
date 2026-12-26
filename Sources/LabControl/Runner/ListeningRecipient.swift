@@ -1,41 +1,28 @@
 import SwiftUI
 
 private struct ListenerIdentity<Title: View>: View {
-    enum Status { case selected, connected, missing, none }
+    enum Status { case missing, none }
     let listener: Int
-    let name: String?
     let status: Status
-    var mixing = false
+    var detail: String?
     @ViewBuilder let title: () -> Title
-
-    // Display hint only. Selection and routing always use the device identities.
-    private var symbol: String {
-        guard let name, name.localizedCaseInsensitiveContains("AirPods") else { return "headphones" }
-        if name.localizedCaseInsensitiveContains("Max") { return "airpodsmax" }
-        if name.localizedCaseInsensitiveContains("Pro") { return "airpodspro" }
-        return "airpods"
-    }
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: symbol).font(.system(size: 24, weight: .regular))
-                .foregroundStyle(name == nil ? .secondary : .primary)
-                .frame(width: 32, height: 36).accessibilityHidden(true)
+            Text("\(listener)").font(.system(size: 12, weight: .semibold))
+                .frame(width: 22, height: 22)
+                .background(.secondary.opacity(0.12), in: Circle())
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                title().font(.system(size: 15, weight: .semibold))
-                Text(mixing ? "What Listener \(listener) hears" : "Listener \(listener)")
+                title().font(.system(size: 14, weight: .semibold))
+                Text(detail ?? "Listener \(listener)")
                     .font(.system(size: 12)).foregroundStyle(.secondary).accessibilityHidden(true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if status != .none {
                 HStack(spacing: 6) {
-                    if status == .missing {
-                        Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.secondary)
-                        Text("Missing")
-                    } else {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                        Text(status == .connected ? "Connected" : "Selected")
-                    }
+                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.secondary)
+                    Text("Unavailable")
                 }
                 .font(.system(size: 12)).imageScale(.large).fixedSize()
                 .accessibilityElement(children: .combine)
@@ -49,7 +36,7 @@ struct HeadphoneIdentityRow: View {
     @ObservedObject var setup: ListeningSetup
     let listener: Int
     var editable = true
-    var mixing = false
+    var compact = false
 
     private var choice: ListeningSelection.Headset? {
         listener == 1 ? setup.firstChoice : setup.secondChoice
@@ -65,9 +52,11 @@ struct HeadphoneIdentityRow: View {
         let options = swap || setup.headsets.contains { $0 != partner && $0 != selected }
         let missing = setup.isMissing(listener)
         let name = selected.map(setup.label) ?? setup.missingName(for: listener)
-        let title = name ?? (options && editable ? "Choose headphones" : "No headphones")
-        ListenerIdentity(listener: listener, name: name,
-                         status: missing ? .missing : (selected == nil ? .none : .selected), mixing: mixing) {
+        let title = name ?? (missing ? "Saved headphones — Listener \(listener)"
+                             : (options && editable ? "Choose headphones" : (listener == 1 ? "First pair" : "Second pair")))
+        let detail = compact && !missing
+            ? "Listener \(listener) · \(selected == nil ? "Not connected" : "Assigned")" : nil
+        ListenerIdentity(listener: listener, status: missing ? .missing : .none, detail: detail) {
             if editable && options {
                 Menu {
                     ForEach(setup.headsets, id: \.input.uid) { headset in
@@ -88,19 +77,37 @@ struct HeadphoneIdentityRow: View {
                     }
                 } label: {
                     HStack(spacing: 5) {
-                        Text(title).lineLimit(1).truncationMode(.middle)
+                        DeviceName(title: title)
                         Image(systemName: "chevron.down").font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(.secondary)
                     }
                 }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-                .accessibilityLabel("Listener \(listener), \(title)")
+                .accessibilityLabel("Headphones for Listener \(listener), \(title)")
                 .accessibilityHint("Choose or swap headphones").help(title)
             } else {
-                Text(title).lineLimit(1).truncationMode(.middle).help(title)
+                DeviceName(title: title).help(title)
                     .foregroundStyle(selected == nil ? .secondary : .primary)
                     .accessibilityLabel("Listener \(listener), \(title)")
             }
+        }
+        .padding(.horizontal, compact ? 7 : 0)
+        .padding(.vertical, compact ? 9 : 0)
+        .background(.secondary.opacity(compact ? 0.08 : 0), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+private struct DeviceName: View {
+    let title: String
+
+    var body: some View {
+        if let separator = title.range(of: " · ", options: .backwards) {
+            HStack(spacing: 0) {
+                Text(String(title[..<separator.lowerBound])).lineLimit(1).truncationMode(.middle)
+                Text(String(title[separator.lowerBound...])).fixedSize()
+            }
+        } else {
+            Text(title).lineLimit(1).truncationMode(.middle)
         }
     }
 }
@@ -111,27 +118,25 @@ struct ListeningRecipient: View {
     let otherName: String
     let source: String
     let showVoice: Bool
-    let listening: Bool
     var setup: ListeningSetup?
     var showLevels = true
     @Binding var media: Float
     @Binding var voice: Float
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 9) {
             if let setup {
-                HeadphoneIdentityRow(setup: setup, listener: number, mixing: showVoice && showLevels)
+                HeadphoneIdentityRow(setup: setup, listener: number, compact: !showLevels)
             } else {
-                ListenerIdentity(listener: number, name: name, status: listening ? .connected : .none,
-                                 mixing: showVoice) {
-                    Text(name).lineLimit(1).truncationMode(.middle).help(name)
+                ListenerIdentity(listener: number, status: .none) {
+                    DeviceName(title: name).help(name)
                         .accessibilityLabel("Listener \(number), \(name)")
                 }
             }
             if showLevels {
-                VStack(spacing: 9) {
+                VStack(spacing: 6) {
                     level(source, value: $media)
-                    if showVoice { level("Listener \(3 - number)’s voice", value: $voice, voice: true) }
+                    if showVoice { level("Partner’s voice", value: $voice, voice: true) }
                 }
                 .padding(.horizontal, 4)
             }
@@ -140,16 +145,28 @@ struct ListeningRecipient: View {
 
     private func level(_ title: String, value: Binding<Float>, voice: Bool = false) -> some View {
         let percent = Int((value.wrappedValue * 100).rounded())
-        return HStack(spacing: 10) {
-            Text(title).frame(width: showVoice ? 108 : 76, alignment: .leading)
-                .accessibilityHidden(true)
+        let slider = HStack(spacing: 8) {
             Slider(value: value, in: 0...1)
-                .accessibilityLabel("\(title) volume for Listener \(number), \(name)")
+                .frame(minWidth: 100)
+                .accessibilityLabel(voice
+                    ? "Listener \(number), incoming voice from Listener \(3 - number)"
+                    : "Listener \(number), \(title) volume")
                 .accessibilityHint(voice ? "Changes incoming speech from \(otherName)" : "Only affects \(name)")
                 .accessibilityValue("\(percent) percent")
-            Text("\(percent)%").monospacedDigit().frame(width: 42, alignment: .trailing)
+            Text("\(percent)%").monospacedDigit().frame(minWidth: 40, alignment: .trailing)
                 .accessibilityHidden(true)
         }
-        .font(.system(size: 13))
+        let label = Text(title).fixedSize().accessibilityHidden(true)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                label.frame(minWidth: showVoice ? 94 : 70, alignment: .leading)
+                slider
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                label
+                slider
+            }
+        }
+        .font(.body)
     }
 }

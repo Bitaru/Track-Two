@@ -18,8 +18,8 @@ struct ListeningChoice: Sendable {
 
 @MainActor final class ListeningModel: ObservableObject {
     enum Phase { case ready, preparing, listening, finished }
-    let nameA: String
-    let nameB: String
+    private(set) var nameA: String
+    private(set) var nameB: String
     @Published var microphoneStatus: PermissionSnapshot.Status
     var microphoneAllowed: Bool { microphoneStatus == .authorized }
     var microphoneInstruction: String? {
@@ -55,9 +55,12 @@ struct ListeningChoice: Sendable {
         }
     }
     @Published var conversation = false
-    @Published var changingConversation: Bool?
+    @Published var changingConversation: Bool? {
+        didSet { if changingConversation != oldValue { statusChanged?() } }
+    }
     @Published private(set) var hintDismissed: Bool
     @Published var requestingMicrophone = false
+    @Published var conversationChangeRejected = false
     @Published var selecting = false
     @Published var message = ""
     @Published var failed = false
@@ -69,10 +72,12 @@ struct ListeningChoice: Sendable {
     }
     private(set) var approved: ListeningChoice?
     @Published private(set) var stopped = false
+    private(set) var closingWithVoice = false
     var openSettings: (() -> Void)?
     var dismissPanel: (() -> Void)?
-    var validateStart: (@MainActor () -> Bool)?
     var requestMicrophone: (() -> Void)?
+    var cancelMicrophoneRequest: (() -> Void)?
+    var startSharing: (() -> Void)?
     var changeConversation: ((Bool) -> Void)?
     var quitApp: (() -> Void)?
     var fileSelectionFinished: (@MainActor () -> Void)?
@@ -145,7 +150,38 @@ struct ListeningChoice: Sendable {
     }
 
     func setDucking(_ value: Bool) { mix.ducking = value; save() }
-    func setMuted(_ value: Bool) { mix.muted = value }
+    func setMuted(_ value: Bool) {
+        if mix.muted != value { mix.muted = value }
+    }
+
+    /// The standalone launcher owns settings; applying its live command must not write them again.
+    func applySessionMix(_ value: ListeningMix) {
+        if mix != value { mix = value }
+    }
+
+    func freezeNames(_ first: String, _ second: String) {
+        nameA = first
+        nameB = second
+    }
+
+    func refreshDucking() {
+        if let defaults {
+            let enabled = defaults.object(forKey: "listening.ducking") as? Bool ?? ListeningMix().ducking
+            if mix.ducking != enabled { mix.ducking = enabled }
+        }
+    }
+
+    func resetForReady() {
+        requestingMicrophone = false
+        conversationChangeRejected = false
+        conversation = false
+        approved = nil
+        changingConversation = nil
+        setMuted(false)
+        closingWithVoice = false
+        stopped = false
+        phase = .ready
+    }
 
     private func save() {
         guard let defaults else { return }
@@ -157,7 +193,7 @@ struct ListeningChoice: Sendable {
     }
 
     func start() {
-        guard canStart, validateStart?() != false else { return }
+        guard canStart else { return }
         approved = ListeningChoice(
             source: source, conversation: microphoneAllowed && conversation,
             duration: source == .macAudio ? duration : .trial
@@ -166,7 +202,7 @@ struct ListeningChoice: Sendable {
     }
 
     func reconfigure(_ choice: ListeningChoice) {
-        guard !stopped && approved != nil && phase == .preparing else { return }
+        guard !stopped, approved != nil, phase == .preparing || phase == .listening else { return }
         approved = choice
         conversation = choice.conversation
         setMuted(false)
@@ -174,6 +210,7 @@ struct ListeningChoice: Sendable {
 
     func stop() {
         guard !stopped else { return }
+        closingWithVoice = approved?.conversation == true || changingConversation == true
         stopped = true
         approved = nil
         changingConversation = nil

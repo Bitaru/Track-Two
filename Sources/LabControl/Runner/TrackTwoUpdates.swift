@@ -50,9 +50,8 @@ import SwiftUI
     }
 
     var lastCheck: Date? { updater.lastUpdateCheckDate }
-    var canCheck: Bool {
-        available && !interactive && access() == .idle && (install != nil || updater.canCheckForUpdates)
-    }
+    var canManage: Bool { available && !interactive && access() == .idle }
+    var canCheck: Bool { canManage && (install != nil || updater.canCheckForUpdates) }
     var actionTitle: String { install == nil ? "Check for Updates…" : "Install and Restart" }
 
     func setAutomatic(_ enabled: Bool) {

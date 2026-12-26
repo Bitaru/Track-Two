@@ -6,7 +6,7 @@
 
 Watch a movie together on one Mac with two pairs of AirPods. Track Two lives in the menu bar and shares sound from your browser or player. You don’t have to choose an app or change where you watch.
 
-Turn on **Conversation** to hear each other without taking off your AirPods. Each listener can set the balance between voices and the movie. **Lower media during speech** turns the movie down while you talk.
+Turn on **Conversation** to hear each other without taking off your AirPods. Each listener has separate controls for the Mac audio and partner’s voice they hear. **Lower media during speech** turns the movie down while you talk.
 
 **Only AirPods are supported right now.** We plan to support more headphones in the future. You’ll need a Mac with Apple silicon and macOS 14.2 or later.
 
@@ -20,7 +20,9 @@ Download the `.dmg` from [Releases](https://github.com/Bitaru/track-two/releases
 4. When you see **Listening together**, start your movie. Turn on **Conversation** only if both listeners agree.
 5. Pause your player before you click **Stop sharing**. Sound can return to the Mac speakers.
 
-Closing the menu doesn’t stop sharing. A session lasts up to three hours. Some protected content may play without sound.
+Ready stays available until you choose **Start sharing**. Closing the panel doesn’t stop active sharing. Once Track Two confirms Stop, the panel returns to Ready with your headphones and levels saved and Conversation off. Reconnecting headphones after an interruption doesn’t restart sharing.
+
+A session lasts up to three hours. Some protected content may play without sound.
 
 ## Privacy and updates
 
@@ -28,7 +30,7 @@ Track Two shares **all Mac audio**, including calls and alerts. Conversation use
 
 Audio stays on your Mac. Track Two doesn’t record or upload it. The app saves the selected headphones and mix locally. It uses private temporary files for session status and diagnostics. If the app can’t confirm that a session ended, those files may remain on your Mac.
 
-Official builds with automatic updates check GitHub daily and install updates when you quit. Stop sharing and open **Settings → Software Updates** to change this or check now. If you have an older release without that section, install an updated release manually once.
+Official builds with automatic updates check GitHub daily and install updates when you quit. Stop sharing and open **Settings → Updates & Support** to change this or check now. If you have an older release without update controls, install an updated release manually once.
 
 ## Build from source
 

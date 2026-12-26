@@ -90,6 +90,12 @@ struct ListeningOperation {
         guard let maximumDuration = ListeningDuration(rawValue: store.request.durationSeconds) else {
             return try finish(.invalid, "The listening duration limit is invalid.")
         }
+        if let start = store.request.trackTwoStart {
+            guard start.isValid else { return try finish(.invalid, "Invalid listening request.") }
+            if start.conversation && permission.status != .authorized {
+                return try finish(.pending, ListeningSelection.Feedback.microphonePermission)
+            }
+        }
         let selection: Selection
         let endpoints: [String: Endpoint]
         let devices: [Endpoint]
@@ -141,7 +147,16 @@ struct ListeningOperation {
         let result: (RunOutcome, String)
         do {
             var readiness = ListeningReadiness()
-            let choice = try waitForChoice(panel: panel, endpoints: endpoints, readiness: &readiness, context: context)
+            let choice: ListeningChoice
+            if store.request.trackTwoStart != nil {
+                guard !stopped(panel, context), let approved = panel.choice() else {
+                    throw IndependentCapture.Problem.cancelled
+                }
+                choice = try Self.approve(approved, microphoneAllowed: panel.microphoneAllowed,
+                                          maximumDuration: context.maximumDuration)
+            } else {
+                choice = try waitForChoice(panel: panel, endpoints: endpoints, readiness: &readiness, context: context)
+            }
             try context.event("listening", "Approved listening time: \(Int(choice.duration.rawValue)) seconds.")
             panel.preparing()
             try Self.checkPermission(choice, status: PermissionSnapshot.status)

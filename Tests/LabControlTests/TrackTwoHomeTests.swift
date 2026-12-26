@@ -54,17 +54,17 @@ var t61SnapshotIcon: URL? {
                              open: {}, settings: {}, dismiss: {}, quit: {})
     let missing = TrackTwoHome(mode: .idle, setup: t61MissingSetup(), message: "",
                                open: {}, settings: {}, dismiss: {}, quit: {})
-    #expect(empty.status == "Waiting for headphones")
-    #expect(one.status == "Waiting for another pair")
+    #expect(empty.status == "Connect your AirPods")
+    #expect(one.status == "Connect a second pair")
     #expect(three.status == "Choose headphones")
-    #expect(missing.status == "Headphones disconnected")
+    #expect(missing.status == "Headphones unavailable")
     let ownership = ListeningSelection.Feedback.ownership
     let blocked = TrackTwoHome(mode: .blocked, setup: setup, message: ownership,
                                open: {}, settings: {}, dismiss: {}, quit: {})
     let disconnected = TrackTwoHome(mode: .blocked, setup: t61MissingSetup(), message: ownership,
                                     open: {}, settings: {}, dismiss: {}, quit: {})
-    #expect(blocked.status == "Sharing could not start")
-    #expect(blocked.showsMessage && !disconnected.showsMessage)
+    #expect(blocked.status == "Sharing couldn’t start")
+    #expect(blocked.showsMessage && disconnected.showsMessage)
     #expect(ownership.contains("Control Center > Sound"))
 }
 

@@ -66,7 +66,7 @@ struct TrackTwoNoticeIncident {
                 forKey: TrackTwoPreferences.notificationKey), allowed: allowed) else { return }
             let content = UNMutableNotificationContent()
             content.title = "Sharing interrupted"
-            content.body = "Open Track Two to see the current status."
+            content.body = "Pause your player. Sound may return to speakers. Open Track Two for details."
             let identifier = "track-two-interruption-\(UUID().uuidString)"
             self.notificationID = identifier
             let request = UNNotificationRequest(identifier: identifier, content: content, trigger: nil)

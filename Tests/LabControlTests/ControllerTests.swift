@@ -181,12 +181,17 @@ private func checkCanonicalAdmission(root: URL, bundle: URL, executable: URL, re
 
 @Test func t62WorkerAdmissionRejectsUnsafeDeadlines() throws {
     let now = Date()
-    func request(_ deadline: Date) -> RunRequest {
+    func request(_ deadline: Date, explicitStart: Bool = true) -> RunRequest {
         RunRequest(schemaVersion: 1, runID: "run", token: "token", command: "listen",
                    selectionJSON: nil, configHash: "", buildHash: "",
-                   durationSeconds: ListeningDuration.standalone.rawValue, deadline: deadline, resumedFrom: nil)
+                   durationSeconds: ListeningDuration.standalone.rawValue, deadline: deadline, resumedFrom: nil,
+                   trackTwoStart: explicitStart ? .init(conversation: false, mix: ListeningMix()) : nil)
     }
     #expect(try Worker.admissionRemaining(request(now.addingTimeInterval(60)), diagnostics: "0", now: now) == 60)
+    #expect(throws: RunContractError.invalidIdentity) {
+        try Worker.admissionRemaining(request(now.addingTimeInterval(60), explicitStart: false),
+                                      diagnostics: "0", now: now)
+    }
     #expect(throws: RunContractError.invalidDuration) {
         try Worker.admissionRemaining(request(now.addingTimeInterval(Double(UInt32.max) + 1)),
                                       diagnostics: "0", now: now)
@@ -217,7 +222,8 @@ private func checkCanonicalAdmission(root: URL, bundle: URL, executable: URL, re
                  remaining: Double = 60) -> RunRequest {
         RunRequest(schemaVersion: 1, runID: "run", token: "token", command: command,
                    selectionJSON: selection, configHash: "", buildHash: "", durationSeconds: duration,
-                   deadline: now.addingTimeInterval(remaining), resumedFrom: nil)
+                   deadline: now.addingTimeInterval(remaining), resumedFrom: nil,
+                   trackTwoStart: command == "listen" ? .init(conversation: false, mix: ListeningMix()) : nil)
     }
     let duration = ListeningDuration.standalone.rawValue
     #expect(throws: RunContractError.invalidIdentity) {

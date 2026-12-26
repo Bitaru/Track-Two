@@ -6,47 +6,49 @@ import SwiftUI
 final class ListeningPanel: Sendable {
     enum Problem: Error { case mainThreadRequired, graphicalSessionUnavailable }
 
-    struct Identity {
-        let pairKey: String
-        let run: String
-        let selection: Data?
-    }
-
     @MainActor final class State: NSObject {
         let model: ListeningModel
-        let setup: ListeningSetup?
-        let pairGuard: TrackTwoPairGuard?
-        let item: NSStatusItem
-        let popover = NSPopover()
+        let item: NSStatusItem?
+        lazy var popover = NSPopover()
+        let channel: TrackTwoSessionChannel?
+        var lastCommand: TrackTwoSessionChannel.Command?
+        private var acknowledgedMode: UUID?
+        private var rejectedMode: UUID?
+        private var permissionRequest: UUID?
+        var actualConversation = false
+        var lastStatus: TrackTwoSessionChannel.Status?
+        var nextCommandCheck: TimeInterval = 0
         var closed = false
         var lastPopoverShown = false
-        let actions = TrackTwoActions()
+        let actions: TrackTwoActions
         var requestMode: ((Bool, Bool) -> Bool)?
 
         init(
             nameA: String, nameB: String, microphoneStatus: PermissionSnapshot.Status,
-            maximumDuration: ListeningDuration, identity: Identity,
-            standalone: Bool
+            maximumDuration: ListeningDuration, pairKey: String,
+            start: TrackTwoStart?, channel: TrackTwoSessionChannel?,
+            actions: TrackTwoActions = TrackTwoActions()
         ) throws {
-            _ = IdentityPanel.bootstrap
-            if standalone {
-                let setup = ListeningSetup(loadInventory: inventory)
-                setup.restore(identity.selection)
-                self.setup = setup
-                pairGuard = TrackTwoPairGuard(setup: setup, original: identity.selection)
-            } else {
-                setup = nil
-                pairGuard = nil
-            }
+            let headless = start != nil
+            self.actions = actions
+            self.channel = channel
+            if !headless { _ = IdentityPanel.bootstrap }
             model = ListeningModel(nameA: nameA, nameB: nameB, microphoneStatus: microphoneStatus,
-                                   defaults: .standard, maximumDuration: maximumDuration,
-                                   pairKey: identity.pairKey,
+                                   defaults: headless ? nil : .standard, maximumDuration: maximumDuration,
+                                   pairKey: pairKey,
                                    diagnostics: ProcessInfo.processInfo.environment[ListeningSelection.diagnosticsKey]
                                        == "1")
-            item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+            item = headless ? nil : NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
             super.init()
-            guard let button = item.button else {
-                NSStatusBar.system.removeStatusItem(item)
+            actions.bind(self)
+            if let start {
+                model.applySessionMix(start.mix)
+                model.conversation = start.conversation
+                model.start()
+                return
+            }
+            guard let item, let button = item.button else {
+                if let item { NSStatusBar.system.removeStatusItem(item) }
                 throw Problem.graphicalSessionUnavailable
             }
             model.statusChanged = { [weak self] in self?.updateStatus() }
@@ -54,21 +56,12 @@ final class ListeningPanel: Sendable {
             button.target = self
             button.action = #selector(togglePopover)
             model.fileSelectionFinished = { [weak self] in
-                guard let self, !self.closed, let button = self.item.button else { return }
+                guard let self, !self.closed, let button = self.item?.button else { return }
                 self.popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
                 self.updateStatus()
             }
-            actions.bind(self, run: identity.run)
-            setup?.onChange = { [weak self] in self?.setupChanged() }
-            model.validateStart = { [weak self] in
-                guard let self, !self.closed, let pairGuard = self.pairGuard else { return false }
-                let allowed = pairGuard.approvalAllowed()
-                if !allowed { self.model.conversation = false }
-                return allowed
-            }
-            if setup == nil { model.validateStart = nil }
             popover.behavior = .transient
-            popover.contentViewController = NSHostingController(rootView: ListeningView(model: model, setup: setup))
+            popover.contentViewController = NSHostingController(rootView: ListeningView(model: model))
             try showInitialPopover(button: button)
         }
 
@@ -77,7 +70,7 @@ final class ListeningPanel: Sendable {
             repeat {
                 processEvents(until: Date(timeIntervalSinceNow: 0.01))
                 guard !model.stopped else { break }
-                if item.isVisible && item.button === button && button.superview != nil
+                if item?.isVisible == true && item?.button === button && button.superview != nil
                     && button.window?.isVisible == true {
                     if !popover.isShown {
                         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
@@ -94,17 +87,16 @@ final class ListeningPanel: Sendable {
 
         func updateStatus() {
             lastPopoverShown = popover.isShown
-            let status = Self.status(for: model, popoverShown: lastPopoverShown,
-                                     validPair: setup?.canContinue ?? true)
-            item.button?.image = status.symbol.flatMap {
+            let status = Self.status(for: model, popoverShown: lastPopoverShown)
+            item?.button?.image = status.symbol.flatMap {
                 NSImage(systemSymbolName: $0, accessibilityDescription: status.description)
             } ?? TrackTwoIcon.menuBar
-            item.button?.setAccessibilityLabel(status.description)
-            item.button?.toolTip = status.description
+            item?.button?.setAccessibilityLabel(status.description)
+            item?.button?.toolTip = status.description
         }
 
         @objc func togglePopover() {
-            guard !closed, let button = item.button else { return }
+            guard !closed, let button = item?.button else { return }
             if popover.isShown {
                 popover.performClose(nil)
             } else {
@@ -122,32 +114,97 @@ final class ListeningPanel: Sendable {
             NSApplication.shared.updateWindows()
         }
 
-        func setupChanged() {
-            guard !closed, model.phase == .ready, !model.stopped, let setup, let pairGuard else { return }
-            updateStatus()
-            if !setup.canContinue {
-                model.conversation = false
-                return
+        func pump() {
+            if item != nil { processEvents(until: .distantPast) }
+            actions.checkCapture()
+            if let channel {
+                let now = ProcessInfo.processInfo.systemUptime
+                if now >= nextCommandCheck {
+                    nextCommandCheck = now + 0.1
+                    if let command = channel.readCommand(), command != lastCommand {
+                        receive(command, from: channel)
+                    }
+                }
+                publishStatus(channel)
+            } else if lastPopoverShown != popover.isShown {
+                updateStatus()
             }
-            if let replacement = pairGuard.replacement() { actions.changePair(replacement) }
         }
 
-        func pump() {
-            processEvents(until: .distantPast)
-            actions.checkCapture()
-            if lastPopoverShown != popover.isShown { updateStatus() }
+        private func receive(_ command: TrackTwoSessionChannel.Command, from channel: TrackTwoSessionChannel) {
+            if command.mix != lastCommand?.mix { model.applySessionMix(command.mix) }
+            lastCommand = command
+            if let permissionRequest, permissionRequest != command.mode?.id {
+                actions.microphone.cancel()
+                self.permissionRequest = nil
+            }
+            guard let mode = command.mode, mode.id != acknowledgedMode, mode.id != permissionRequest else { return }
+            if mode.enabled { model.microphoneStatus = actions.microphoneStatus() }
+            guard mode.enabled, model.microphoneStatus == .notDetermined,
+                  model.phase == .listening, !model.stopped else {
+                resolve(mode)
+                return
+            }
+
+            // The process that captures must obtain its own native permission decision. The
+            // launcher's view of permission can differ, especially after an in-session grant.
+            permissionRequest = mode.id
+            actions.microphone.request(for: model, isCurrent: { [weak self] in
+                guard let self, !self.closed, self.permissionRequest == mode.id else { return false }
+                // Validate the last user intent even if the polling loop hasn't seen Cancel yet.
+                guard !self.model.stopped, channel.readCommand()?.mode?.id == mode.id else {
+                    self.permissionRequest = nil
+                    return false
+                }
+                return true
+            }, resolved: { [weak self] _ in
+                guard let self, self.permissionRequest == mode.id else { return }
+                self.permissionRequest = nil
+                self.resolve(mode)
+                self.publishStatus(channel)
+            })
+        }
+
+        private func resolve(_ mode: TrackTwoSessionChannel.ModeRequest) {
+            acknowledgedMode = mode.id
+            guard model.phase == .listening, !model.stopped, let choice = model.approved,
+                  !mode.enabled || model.microphoneAllowed,
+                  requestMode?(mode.enabled, choice.conversation) == true else {
+                rejectedMode = mode.id
+                return
+            }
+            rejectedMode = nil
+            model.changingConversation = mode.enabled
+            model.phase = .preparing
+        }
+
+        func publishStatus(_ channel: TrackTwoSessionChannel) {
+            let status = TrackTwoSessionChannel.Status(
+                started: actions.started, conversation: actualConversation,
+                changing: model.changingConversation, stopping: model.stopped,
+                acknowledgedMode: acknowledgedMode,
+                permissionRequest: model.requestingMicrophone ? permissionRequest : nil,
+                microphoneStatus: model.microphoneStatus, rejectedMode: rejectedMode)
+            if status != lastStatus {
+                do {
+                    try channel.publishStatus(status)
+                    lastStatus = status
+                } catch {
+                    model.stop()
+                }
+            }
         }
 
         func close() {
             guard !closed else { return }
             closed = true
-            setup?.onChange = nil
-            model.validateStart = nil
             actions.close()
             model.stop()
-            popover.performClose(nil)
-            popover.contentViewController = nil
-            NSStatusBar.system.removeStatusItem(item)
+            if let item {
+                popover.performClose(nil)
+                popover.contentViewController = nil
+                NSStatusBar.system.removeStatusItem(item)
+            }
         }
     }
 
@@ -158,13 +215,13 @@ final class ListeningPanel: Sendable {
         maximumDuration: ListeningDuration, store: RunStore
     ) throws {
         guard Thread.isMainThread else { throw Problem.mainThreadRequired }
-        let identity = Identity(pairKey: store.request.configHash, run: store.directory.lastPathComponent,
-                                selection: store.request.selectionJSON)
-        let standalone = ProcessInfo.processInfo.environment[ListeningSelection.diagnosticsKey] == "0"
+        let start = store.request.trackTwoStart
+        let channel = start.map { _ in TrackTwoSessionChannel(store: store) }
+        let pairKey = store.request.configHash
         state = try MainActor.assumeIsolated {
-            guard !NSScreen.screens.isEmpty else { throw Problem.graphicalSessionUnavailable }
+            guard start != nil || !NSScreen.screens.isEmpty else { throw Problem.graphicalSessionUnavailable }
             return try State(nameA: nameA, nameB: nameB, microphoneStatus: microphoneStatus,
-                             maximumDuration: maximumDuration, identity: identity, standalone: standalone)
+                             maximumDuration: maximumDuration, pairKey: pairKey, start: start, channel: channel)
         }
     }
 
@@ -228,7 +285,9 @@ final class ListeningPanel: Sendable {
                 }
                 state.model.changingConversation = nil
                 state.actions.began()
+                state.actualConversation = conversation
                 state.model.phase = .listening
+                if let channel = state.channel { state.publishStatus(channel) }
             }
         }
     }
@@ -244,9 +303,7 @@ final class ListeningPanel: Sendable {
             state.model.message = message
             state.model.failed = failed
             state.model.phase = .finished
-            return TrackTwoReceipt(runID: runID, visible: state.popover.isShown,
-                                   started: state.actions.started, exit: state.actions.exit,
-                                   replacement: state.actions.replacement)
+            return TrackTwoReceipt(runID: runID, started: state.actions.started, exit: state.actions.exit)
         }
     }
 
@@ -262,7 +319,12 @@ extension ListeningPanel.State {
         let symbol: String?
         let state: String
         if model.stopped && model.phase != .finished {
-            return ("hourglass", "Track Two: Stopping sharing. Waiting for audio to close.")
+            let progress = model.phase == .preparing ? "Cancelling" : "Stopping sharing"
+            return ("hourglass", "Track Two: \(progress). Waiting for audio to close.")
+        }
+        let action = popoverShown ? "Click to close controls." : "Click to open controls."
+        if model.changingConversation != nil {
+            return ("hourglass", "Track Two: Updating Conversation. \(action)")
         }
         switch model.phase {
         case .ready:
@@ -290,7 +352,6 @@ extension ListeningPanel.State {
             symbol = model.failed ? "exclamationmark.circle" : "checkmark.circle"
             state = model.failed ? "Listening failed" : "Listening finished"
         }
-        let action = popoverShown ? "Click to close controls." : "Click to open controls."
         return (symbol, "Track Two: \(state). \(action)")
     }
 }

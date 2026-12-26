@@ -61,6 +61,7 @@ public struct RunRequest: Codable, Sendable {
     public let durationSeconds: Double
     public let deadline: Date
     public let resumedFrom: VoiceResume?
+    var trackTwoStart: TrackTwoStart? = nil
 }
 
 public struct RunManifest: Codable, Sendable {

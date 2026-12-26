@@ -177,6 +177,20 @@ public enum Worker {
     }
 
     static func admissionRemaining(_ request: RunRequest, diagnostics: String?, now: Date) throws -> TimeInterval {
+        if request.command == "listen" {
+            if diagnostics == "0" {
+                guard request.trackTwoStart?.isValid == true else { throw RunContractError.invalidIdentity }
+                guard request.durationSeconds == ListeningDuration.standalone.rawValue else {
+                    throw RunContractError.invalidDuration
+                }
+            } else {
+                guard request.trackTwoStart == nil, diagnostics == "1" else {
+                    throw RunContractError.invalidIdentity
+                }
+            }
+        } else if request.trackTwoStart != nil {
+            throw RunContractError.invalidIdentity
+        }
         #if TRACK_TWO_BETA
         guard diagnostics == "0" else { throw RunContractError.invalidIdentity }
         switch request.command {
@@ -213,6 +227,13 @@ public enum Worker {
         try store.appendEvent(name: "finished", detail: detail)
         release?()
         release = nil
+        if store.request.trackTwoStart != nil {
+            let receiptURL = store.directory.appendingPathComponent(TrackTwoReceipt.filename)
+            if !FileManager.default.fileExists(atPath: receiptURL.path) {
+                let receipt = TrackTwoReceipt(runID: store.request.runID, started: false, exit: nil)
+                try JSONEncoder().encode(receipt).write(to: receiptURL, options: .atomic)
+            }
+        }
         try store.writeResult(RunResult(request: store.request, requestHash: store.manifest.requestHash,
                                         complete: true, outcome: outcome, limitations: [detail]))
         return outcome.exitCode

@@ -42,15 +42,17 @@ import Testing
     preferences.loginStatus = .disabled
     for (appearance, scheme, name) in [(NSAppearance.Name.aqua, ColorScheme.light, "light"),
                                        (.darkAqua, .dark, "dark")] {
-        let view = NSHostingView(rootView: TrackTwoSettingsView(preferences: preferences, quit: {})
+        let settings = TrackTwoSettingsView(preferences: preferences, quit: {})
+        let frame = NSRect(x: 0, y: 0, width: 540, height: settings.preferredHeight)
+        let view = NSHostingView(rootView: settings
             .environment(\.trackTwoIconURL, t61SnapshotIcon)
             .background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, scheme))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 540),
+        let window = NSWindow(contentRect: frame,
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: appearance)
         window.contentView = view
-        view.frame = NSRect(x: 0, y: 0, width: 540, height: 540)
+        view.frame = frame
         view.layoutSubtreeIfNeeded()
         let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         view.cacheDisplay(in: view.bounds, to: bitmap)

@@ -2,15 +2,6 @@ import Foundation
 import Testing
 @testable import LabControl
 
-@Test func t61DirectLaunchRequiresVisibleIdleValidPair() {
-    #expect(TrackTwoLaunchPolicy.openDirectly(mode: .idle, visible: true, valid: true))
-    #expect(!TrackTwoLaunchPolicy.openDirectly(mode: .idle, visible: false, valid: true))
-    #expect(!TrackTwoLaunchPolicy.openDirectly(mode: .idle, visible: true, valid: false))
-    #expect(!TrackTwoLaunchPolicy.openDirectly(mode: .blocked, visible: true, valid: true))
-    #expect(!TrackTwoLaunchPolicy.openDirectly(mode: .retry, visible: true, valid: true))
-    #expect(!TrackTwoLaunchPolicy.openDirectly(mode: .uncertain, visible: true, valid: true))
-}
-
 @Test func t60TrackTwoQuitWinsBeforeAndAfterRequestCreation() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let early = TrackTwoCancellation()
@@ -105,55 +96,41 @@ import Testing
     #expect(!FileManager.default.fileExists(atPath: directory.path))
 }
 
-@Test func t60TrackTwoReturnRespectsDismissalAndUnconfirmedShutdown() throws {
+@Test func t60TrackTwoReturnClassifiesConfirmedAndUnconfirmedShutdown() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let store = try RunStore.create(directory: directory, command: "permission", selectionJSON: nil,
                                     inventory: nil, build: Data("build".utf8), durationSeconds: 1)
     defer { try? FileManager.default.removeItem(at: directory) }
     func returned(_ outcome: RunOutcome, _ reason: String, _ exit: TrackTwoSession.Exit?,
-                  visible: Bool = false, started: Bool = true) -> TrackTwoReturn {
+                  started: Bool = true, complete: Bool = true) -> TrackTwoReturn {
         let result = RunResult(request: store.request, requestHash: store.manifest.requestHash,
-                               complete: true, outcome: outcome, limitations: [reason])
-        let receipt = TrackTwoReceipt(runID: result.runID, visible: visible, started: started, exit: exit)
+                               complete: complete, outcome: outcome, limitations: [reason])
+        let receipt = TrackTwoReceipt(runID: result.runID, started: started, exit: exit)
         return TrackTwoReturn(result: result, receipt: receipt)
     }
-    let sleeping = returned(.cancelled, "Cancelled", .sleep, visible: true)
-    #expect(sleeping.mode == .resume && !sleeping.present && !sleeping.notice)
+    let sleeping = returned(.cancelled, "Cancelled", .sleep)
+    #expect(sleeping.mode == .resume && !sleeping.notice)
     let normal = returned(.passed, "Finished", nil)
-    #expect(normal.mode == .stopped && !normal.notice && !normal.present)
+    #expect(normal.mode == .stopped && !normal.notice)
     let lost = returned(.failed, ListeningSelection.Feedback.reconnect, nil)
-    #expect(lost.mode == .interrupted && !lost.present && lost.notice)
-    let quit = returned(.cancelled, "Cancelled", .quit)
-    #expect(quit.exit == .quit && !quit.notice)
-    #expect(returned(.cancelled, "Cancelled", .updates, started: false).exit == .updates)
-    #expect(returned(.cancelled, "Cancelled", .updates, started: true).exit == nil)
-    #expect(returned(.cancelled, Controller.listenReleaseFailure, .updates, started: false).exit == nil)
-    #expect(returned(.error, "Missing worker", .updates, started: false).exit == nil)
-    let blocked = returned(.pending, ListeningSelection.Feedback.bluetoothPermission, nil,
-                           visible: true, started: false)
-    #expect(blocked.present && !blocked.notice && blocked.mode == .blocked)
-    let active = returned(.pending, ListeningSelection.Feedback.bluetoothPermission, nil, started: true)
-    #expect(active.mode == .interrupted && active.notice)
+    #expect(lost.mode == .interrupted && lost.notice)
+    let blocked = returned(.pending, ListeningSelection.Feedback.bluetoothPermission, nil, started: false)
+    #expect(!blocked.notice && blocked.mode == .blocked)
     #expect(blocked.message == ListeningSelection.Feedback.bluetoothPermission)
+    let active = returned(.pending, ListeningSelection.Feedback.bluetoothPermission, nil)
+    #expect(active.mode == .interrupted && active.notice)
     let ownership = ListeningOperation.failure(ListeningArbitration.Problem.ownership)
-    let ownershipReturn = returned(ownership.0, ownership.1, nil, visible: true, started: false)
-    #expect(ownership.0 == .pending)
-    #expect(ownershipReturn.mode == .blocked && ownershipReturn.present && !ownershipReturn.notice)
-    #expect(ListeningSelection.Feedback.approved.contains(ownershipReturn.message))
-    #expect(ownershipReturn.message != ListeningSelection.Feedback.reconnect)
-    #expect(ownershipReturn.message.contains("Pause playback"))
-    #expect(ownershipReturn.message.contains("other devices"))
-    #expect(ownershipReturn.message.contains("Control Center"))
-    #expect(ownershipReturn.message.contains("select one pair"))
-    #expect(!TrackTwoLaunchPolicy.openDirectly(mode: ownershipReturn.mode, visible: true, valid: true))
+    let ownershipReturn = returned(ownership.0, ownership.1, nil, started: false)
+    #expect(ownershipReturn.mode == .blocked && !ownershipReturn.notice)
+    #expect(ownershipReturn.message.contains("Control Center > Sound"))
 
-    let unsafe = returned(.error, Controller.listenReleaseFailure, .changePair)
-    #expect(unsafe.mode == .uncertain && unsafe.exit == nil && unsafe.notice)
-    let idle = returned(.timedOut, ListeningSelection.Feedback.startTimeout, nil, visible: true, started: false)
-    #expect(idle.mode == .retry && idle.present && !idle.notice)
+    let incomplete = returned(.cancelled, "Cancelled", .stop, complete: false)
+    #expect(incomplete.mode == .uncertain && incomplete.notice)
+    let unsafe = returned(.error, Controller.listenReleaseFailure, .stop)
+    #expect(unsafe.mode == .uncertain && unsafe.notice)
+    let idle = returned(.timedOut, ListeningSelection.Feedback.startTimeout, nil, started: false)
+    #expect(idle.mode == .retry && !idle.notice)
     #expect(idle.message == ListeningSelection.Feedback.startTimeoutRecovery)
-    let hidden = returned(.timedOut, ListeningSelection.Feedback.startTimeout, nil, started: false)
-    #expect(!hidden.present && !hidden.notice)
 }
 
 @Test func t62UnsafeWorkerResultsRequireAttentionAndNeverReopen() throws {
@@ -169,9 +146,8 @@ import Testing
         let missing = Controller.missingResult(store: store, outcome: outcome)
         let status = TrackTwoReturn(result: missing, receipt: nil)
         #expect(missing.outcome == .error)
-        #expect(status.mode == .uncertain && status.notice && !status.present && status.exit == nil)
+        #expect(status.mode == .uncertain && status.notice)
         #expect(status.message == Controller.listenReleaseFailure)
-        #expect(!TrackTwoLaunchPolicy.openDirectly(mode: status.mode, visible: true, valid: true))
     }
     let ownership = ListeningOperation.failure(ListeningArbitration.Problem.ownership)
     let unsafe = ListeningOperation.failure(ListeningArbitration.Problem.unsafe)
@@ -184,11 +160,10 @@ import Testing
                                complete: true, outcome: outcome, limitations: [ownership.1, limitation])
         let classified = Controller.classifiedResult(result, store: store, stopOutcome: nil,
                                                      deadlineExpired: false)
-        let receipt = TrackTwoReceipt(runID: result.runID, visible: true, started: false, exit: nil)
+        let receipt = TrackTwoReceipt(runID: result.runID, started: false, exit: nil)
         let status = TrackTwoReturn(result: classified, receipt: receipt)
-        #expect(status.mode == .uncertain && status.present && status.notice && status.exit == nil)
+        #expect(status.mode == .uncertain && status.notice)
         #expect(status.message == expectedMessage && status.message != ownership.1)
-        #expect(!TrackTwoLaunchPolicy.openDirectly(mode: status.mode, visible: true, valid: true))
     }
     for outcome in [RunOutcome.passed, .cancelled, .failed] {
         let result = RunResult(request: store.request, requestHash: store.manifest.requestHash,
@@ -197,12 +172,11 @@ import Testing
                                              ListeningSelection.Feedback.releaseWarning])
         let classified = Controller.classifiedResult(result, store: store, stopOutcome: .timedOut,
                                                      deadlineExpired: true)
-        let receipt = TrackTwoReceipt(runID: result.runID, visible: false, started: true, exit: .stop)
+        let receipt = TrackTwoReceipt(runID: result.runID, started: true, exit: .stop)
         let status = TrackTwoReturn(result: classified, receipt: receipt)
         #expect(classified.outcome == (outcome == .failed ? .failed : .error))
-        #expect(status.mode == .uncertain && status.notice && !status.present && status.exit == nil)
+        #expect(status.mode == .uncertain && status.notice)
         #expect(status.message == ListeningSelection.Feedback.releaseRecovery)
-        #expect(!TrackTwoLaunchPolicy.openDirectly(mode: status.mode, visible: true, valid: true))
     }
 }
 
@@ -237,10 +211,9 @@ import Testing
     for scenario in cases {
         let result = RunResult(request: store.request, requestHash: store.manifest.requestHash,
                                complete: true, outcome: scenario.outcome, limitations: [scenario.reason])
-        let receipt = TrackTwoReceipt(runID: result.runID, visible: false, started: true, exit: scenario.exit)
+        let receipt = TrackTwoReceipt(runID: result.runID, started: true, exit: scenario.exit)
         let status = TrackTwoReturn(result: result, receipt: receipt)
-        #expect(status.mode == scenario.expected && status.notice == scenario.notice && !status.present)
-        #expect(!TrackTwoLaunchPolicy.openDirectly(mode: status.mode, visible: true, valid: true))
+        #expect(status.mode == scenario.expected && status.notice == scenario.notice)
         if scenario.exit == .permissionLost {
             #expect(status.message == ListeningSelection.Feedback.microphonePermission)
         }
@@ -273,28 +246,14 @@ import Testing
 }
 #endif
 
-@Test func t61HandoffRequiresCleanUnstartedValidReceipt() throws {
+@Test func t61StaleReceiptCannotEstablishActiveSessionOrRelease() throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let store = try RunStore.create(directory: directory, command: "permission", selectionJSON: nil,
                                     inventory: nil, build: Data("build".utf8), durationSeconds: 1)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let replacement = Data("""
-    {"schemaVersion":1,
-     "a":{"inputUID":"AA-BB-CC-00-00-01:input","outputUID":"AA-BB-CC-00-00-01:output"},
-     "b":{"inputUID":"AA-BB-CC-00-00-02:input","outputUID":"AA-BB-CC-00-00-02:output"}}
-    """.utf8)
-    #expect(TrackTwoPair(replacement) != nil)
-    func status(_ outcome: RunOutcome, started: Bool, data: Data?, reason: String = "Cancelled") -> TrackTwoReturn {
-        let result = RunResult(request: store.request, requestHash: store.manifest.requestHash,
-                               complete: true, outcome: outcome, limitations: [reason])
-        let receipt = TrackTwoReceipt(runID: result.runID, visible: true, started: started,
-                                      exit: .changePair, replacement: data)
-        return TrackTwoReturn(result: result, receipt: receipt)
-    }
-    #expect(status(.cancelled, started: false, data: replacement).exit == .changePair)
-    #expect(status(.cancelled, started: true, data: replacement).exit == nil)
-    #expect(status(.cancelled, started: false, data: nil).exit == nil)
-    #expect(status(.cancelled, started: false, data: Data("bad".utf8)).mode == .blocked)
-    let unsafe = status(.error, started: false, data: replacement, reason: Controller.listenReleaseFailure)
-    #expect(unsafe.exit == nil && unsafe.mode == .uncertain)
+    let result = RunResult(request: store.request, requestHash: store.manifest.requestHash,
+                           complete: true, outcome: .pending, limitations: [ListeningSelection.Feedback.reconnect])
+    let stale = TrackTwoReceipt(runID: "previous-session", started: true, exit: .stop)
+    let status = TrackTwoReturn(result: result, receipt: stale)
+    #expect(status.mode == .blocked && !status.notice)
 }

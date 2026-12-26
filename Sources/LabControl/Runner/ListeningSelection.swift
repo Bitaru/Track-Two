@@ -15,7 +15,7 @@ public enum ListeningSelection {
         static let bluetoothPermission = "Track Two needs Bluetooth access to bring your headphones back to this Mac."
         static let microphonePermission = "Microphone access is not authorized for conversation."
         static let audioPermission = "Allow Track Two to record system audio in System Settings > Privacy & Security."
-        static let busy = "A selected headset is busy. Pause other playback, then open the controls again."
+        static let busy = "A selected headset is busy. Pause other playback before starting again."
         static let routeUnavailable = "Track Two cannot safely route audio to both pairs. "
             + "Try again with playback paused. Resume when sharing starts."
         static let unsafe = "The headset route or audio cleanup was unsafe. "
@@ -80,10 +80,15 @@ public enum ListeningSelection {
                                   participantB: .init(inputUID: second.input.uid, outputUID: second.output.uid))
         try AACPDiagnostic.validate(selection)
         _ = try SilentRoutes.validateSelection(selection.resolve(in: devices))
-        return try JSONSerialization.data(withJSONObject: [
+        return try encode(selection)
+    }
+
+    static func encode(_ selection: Selection) throws -> Data {
+        // Keep the existing canonical bytes so existing pair-scoped gains still restore.
+        try JSONSerialization.data(withJSONObject: [
             "schemaVersion": 1,
-            "a": ["inputUID": first.input.uid, "outputUID": first.output.uid],
-            "b": ["inputUID": second.input.uid, "outputUID": second.output.uid]
+            "a": ["inputUID": selection.participantA.inputUID, "outputUID": selection.participantA.outputUID],
+            "b": ["inputUID": selection.participantB.inputUID, "outputUID": selection.participantB.outputUID]
         ], options: .sortedKeys)
     }
 

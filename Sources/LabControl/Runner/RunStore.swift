@@ -57,6 +57,19 @@ public final class RunStore {
         build: Data, durationSeconds: Double, commit: String? = nil,
         environment: [String: String] = [:], resumingFrom: URL? = nil
     ) throws -> RunStore {
+        try create(directory: directory, command: command, selectionJSON: selectionJSON, inventory: inventory,
+                   build: build, durationSeconds: durationSeconds, commit: commit, environment: environment,
+                   resumingFrom: resumingFrom, trackTwoStart: nil)
+    }
+
+    static func create(
+        directory: URL, command: String, selectionJSON: Data?, inventory: [Endpoint]?,
+        build: Data, durationSeconds: Double, commit: String? = nil,
+        environment: [String: String] = [:], resumingFrom: URL? = nil, trackTwoStart: TrackTwoStart?
+    ) throws -> RunStore {
+        guard trackTwoStart == nil || (command == "listen" && trackTwoStart?.isValid == true) else {
+            throw RunContractError.invalidIdentity
+        }
         guard resumingFrom == nil || (AcousticProgram(command: command) == nil
             && command != "listen" && ArbiterMode(rawValue: command) == nil) else {
             throw RunContractError.invalidIdentity
@@ -89,7 +102,7 @@ public final class RunStore {
                             ? 2 * durationSeconds + 60
                             : (["capture-control-transition", "capture-control-handoff"].contains(command)
                                 ? 3 * durationSeconds + 60 : durationSeconds + 60))),
-            resumedFrom: resume)
+            resumedFrom: resume, trackTwoStart: trackTwoStart)
         let requestData = try encode(request)
         let manifest = RunManifest(schemaVersion: 1, runID: request.runID,
                                    requestHash: digest(requestData), configHash: request.configHash,

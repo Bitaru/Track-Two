@@ -265,12 +265,11 @@ final class ConversationSwitchFixture {
                            complete: true, outcome: outcome, limitations: [warning])
     let classified = Controller.classifiedResult(worker, store: store, stopOutcome: .cancelled,
                                                  deadlineExpired: false)
-    let receipt = TrackTwoReceipt(runID: worker.runID, visible: false, started: true, exit: .stop)
+    let receipt = TrackTwoReceipt(runID: worker.runID, started: true, exit: .stop)
     let status = TrackTwoReturn(result: classified, receipt: receipt)
-    #expect(status.mode == .uncertain && status.notice && !status.present && status.exit == nil)
+    #expect(status.mode == .uncertain && status.notice)
     #expect(status.message == ListeningSelection.Feedback.releaseRecovery)
     #expect(status.message.contains("Pause playback") && status.message.contains("check Mac output"))
-    #expect(!TrackTwoLaunchPolicy.openDirectly(mode: status.mode, visible: true, valid: true))
 }
 
 @Test func t60FailedStopNeverAuthorizesConversationSwitch() throws {

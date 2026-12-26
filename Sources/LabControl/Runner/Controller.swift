@@ -69,8 +69,15 @@ public enum Controller {
 
     static func run(
         command: String, directory: URL, duration: Double,
-        selectionJSON: Data? = nil, resumingFrom: URL? = nil, client: Client
+        selectionJSON: Data? = nil, resumingFrom: URL? = nil, client: Client,
+        trackTwoStart: TrackTwoStart? = nil,
+        onSession: (@Sendable (TrackTwoSessionChannel) -> Void)? = nil
     ) throws -> Report {
+        if command == "listen", case .trackTwo = client {
+            guard trackTwoStart?.isValid == true else { throw ConfigurationError.invalid }
+        } else if trackTwoStart != nil {
+            throw ConfigurationError.invalid
+        }
         let resume: VoiceResume?
         if let resumingFrom {
             do {
@@ -140,7 +147,7 @@ public enum Controller {
             store = try RunStore.create(
                 directory: directory, command: command, selectionJSON: selectionJSON,
                 inventory: devices, build: build, durationSeconds: duration,
-                resumingFrom: resumingFrom)
+                resumingFrom: resumingFrom, trackTwoStart: trackTwoStart)
         } catch {
             if resumingFrom != nil { throw ConfigurationError.invalid }
             throw error
@@ -154,6 +161,7 @@ public enum Controller {
         }
         let cancellation = client.cancellation
         try cancellation?.arm(directory: directory)
+        if trackTwoStart != nil { onSession?(TrackTwoSessionChannel(store: store)) }
         let lease = try HardwareLease.acquire()
         defer { lease.release() }
         let deadline = ProcessInfo.processInfo.systemUptime + max(0, store.request.deadline.timeIntervalSinceNow)

@@ -33,13 +33,13 @@ private struct ListeningContent: View {
     private var transitioning: Bool { model.stopped && model.phase != .finished }
 
     private var status: String {
-        if transitioning { return "Stopping sharing…" }
+        if transitioning { return model.phase == .preparing ? "Cancelling…" : "Stopping sharing…" }
         if model.changingConversation != nil { return "Updating Conversation…" }
         switch model.phase {
         case .ready:
-            if model.requiresNewerMacOS { return "Mac audio requires macOS 14.2 or later." }
+            if model.requiresNewerMacOS { return "Mac audio isn’t available" }
             if invalidPair, let setup { return setup.waitingStatus }
-            return model.selecting ? "Choosing file…" : "Ready to listen"
+            return model.selecting ? "Choosing file…" : "Ready"
         case .preparing: return "Preparing audio…"
         case .listening: return "Listening together"
         case .finished: return model.failed ? "Sharing stopped" : "Sharing finished"
@@ -55,14 +55,25 @@ private struct ListeningContent: View {
     }
 
     private var conversationOn: Bool {
+        if transitioning { return model.closingWithVoice }
         if let change = model.changingConversation { return change }
         return model.phase == .ready ? model.conversation : model.approved?.conversation == true
     }
 
+    private var showsVoice: Bool {
+        conversationOn || model.approved?.conversation == true || (transitioning && model.closingWithVoice)
+    }
+
+    private var subtitle: String? {
+        guard !model.diagnostics, !invalidPair, !model.requiresNewerMacOS, model.phase != .finished else { return nil }
+        if transitioning { return "Waiting for audio to close." }
+        return "All Mac audio"
+    }
+
     private var conversationStatus: String {
-        if transitioning { return "Waiting for audio to close…" }
+        if transitioning { return "Closing audio…" }
+        if model.requestingMicrophone { return "Respond to the microphone request from macOS." }
         if let change = model.changingConversation { return change ? "Starting microphones…" : "Stopping microphones…" }
-        if model.requestingMicrophone { return "Waiting for microphone permission" }
         switch model.phase {
         case .ready: return model.conversation ? "Microphones will start with sharing" : "Microphones off"
         case .preparing: return conversationOn ? "Starting microphones…" : "Microphones off"
@@ -74,8 +85,8 @@ private struct ListeningContent: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            TrackTwoHeader(status: status, state: indicator, settings: model.openSettings)
+        VStack(alignment: .leading, spacing: 12) {
+            TrackTwoHeader(status: status, state: indicator, settings: model.openSettings, subtitle: subtitle)
             if model.diagnostics {
                 sourceControls
                 if model.phase == .ready {
@@ -84,33 +95,33 @@ private struct ListeningContent: View {
                 }
             }
             Divider()
+            if !invalidPair && !model.requiresNewerMacOS && model.phase != .finished {
+                conversationControls
+                Divider()
+            }
             recipients
             Divider()
             if invalidPair, let setup {
                 HeadphoneGuidance(setup: setup)
             } else {
-                conversationControls
                 if model.phase == .finished {
                     Text(model.message).font(.callout).foregroundColor(model.failed ? .red : .secondary)
                 }
-                if !model.diagnostics && model.phase == .ready && model.macAudioAvailable {
-                    HStack(alignment: .top, spacing: 10) {
-                        Image(systemName: "speaker.wave.2").frame(width: 32, height: 16).accessibilityHidden(true)
-                        Text((model.duration == .trial ? "Up to 30 seconds" : "Up to 3 hours")
-                            + " of Mac audio, including calls and alerts.\n"
-                            + "Sound can return to speakers when sharing stops.")
-                            .fixedSize(horizontal: false, vertical: true)
+                if model.requiresNewerMacOS {
+                    Text("Sharing Mac audio requires macOS 14.2 or later.")
+                        .font(.callout).foregroundStyle(.secondary)
+                } else if !model.diagnostics && model.phase == .ready {
+                    TrackTwoStartHelp(duration: model.duration)
+                }
+                if model.phase == .listening && !model.hintDismissed && !model.stopped {
+                    HStack {
+                        Text("Closing this panel keeps sharing on. Use Stop sharing to end the session.")
+                            .font(.callout).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Got it") { model.dismissHint() }.buttonStyle(.link)
                     }
-                    .font(.system(size: 12)).foregroundStyle(.secondary).padding(.horizontal, 3)
                 }
                 actionControls
-            }
-            if model.phase == .listening && !model.hintDismissed && !model.stopped {
-                HStack {
-                    Text("Closing this panel keeps sharing on.").font(.callout).foregroundColor(.secondary)
-                    Spacer()
-                    Button("Got it") { model.dismissHint() }.buttonStyle(.link)
-                }
             }
         }
         .modifier(TrackTwoSurface())
@@ -194,17 +205,15 @@ private struct ListeningContent: View {
     }
 
     private var recipients: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 12) {
             ListeningRecipient(number: 1, name: model.nameA, otherName: model.nameB,
-                               source: model.source == .macAudio ? "Mac audio" : "Media", showVoice: conversationOn,
-                               listening: model.phase == .listening && !model.stopped,
+                               source: model.source == .macAudio ? "Mac audio" : "Media", showVoice: showsVoice,
                                setup: model.phase == .ready ? setup : nil, showLevels: !invalidPair,
                                media: Binding(get: { model.mix.movieA }, set: { model.setMovieA($0) }),
                                voice: Binding(get: { model.mix.partnerA }, set: { model.setPartnerA($0) }))
             Divider()
             ListeningRecipient(number: 2, name: model.nameB, otherName: model.nameA,
-                               source: model.source == .macAudio ? "Mac audio" : "Media", showVoice: conversationOn,
-                               listening: model.phase == .listening && !model.stopped,
+                               source: model.source == .macAudio ? "Mac audio" : "Media", showVoice: showsVoice,
                                setup: model.phase == .ready ? setup : nil, showLevels: !invalidPair,
                                media: Binding(get: { model.mix.movieB }, set: { model.setMovieB($0) }),
                                voice: Binding(get: { model.mix.partnerB }, set: { model.setPartnerB($0) }))
@@ -222,11 +231,11 @@ private extension ListeningContent {
     var conversationControls: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 10) {
-                Image(systemName: conversationOn ? "mic.fill" : "mic")
-                    .font(.system(size: 22)).frame(width: 32, height: 34)
+                Image(systemName: "mic")
+                    .font(.system(size: 18)).frame(width: 22)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Conversation").font(.system(size: 15, weight: .semibold))
+                    Text("Conversation").font(.system(size: 14, weight: .semibold))
                     Text(conversationStatus).font(.system(size: 12)).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -234,32 +243,43 @@ private extension ListeningContent {
                 Toggle("Conversation", isOn: Binding(get: { conversationOn }, set: setConversation))
                     .labelsHidden().toggleStyle(.switch)
                     .tint(.accentColor)
-                    .disabled(invalidPair || model.stopped || model.requestingMicrophone || needsMicrophoneSettings
+                    .disabled(invalidPair || model.stopped || model.requestingMicrophone || model.changingConversation != nil || needsMicrophoneSettings
                         || model.requiresNewerMacOS
                         || model.microphoneStatus == .restricted
                         || model.phase == .preparing || model.phase == .finished
                         || (model.phase == .listening && model.changeConversation == nil))
             }
-            if !model.stopped && (model.phase == .ready || model.phase == .listening) {
+            if model.requestingMicrophone, let cancel = model.cancelMicrophoneRequest {
+                Button("Cancel microphone request", action: cancel)
+                    .buttonStyle(.link)
+                    .padding(.leading, 32)
+            }
+            if !model.stopped && !model.requestingMicrophone && (model.phase == .ready || model.phase == .listening) {
                 conversationHelp
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
+                    .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 42)
+                    .padding(.leading, 32)
             }
         }
         .padding(.horizontal, 3)
     }
 
     @ViewBuilder var conversationHelp: some View {
+        if model.conversationChangeRejected {
+            Text("Conversation couldn’t change. Mac audio is still sharing.")
+        }
         if let instruction = model.microphoneInstruction {
             Text(instruction)
+            if !model.diagnostics && model.microphoneStatus != .notDetermined {
+                Text(model.phase == .ready ? "You can still share Mac audio." : "Mac audio is still sharing.")
+            }
             if needsMicrophoneSettings {
                 Button("Open Microphone Settings…") { TrackTwoPreferences.openMicrophoneSettings() }
                     .buttonStyle(.link).foregroundColor(.accentColor)
             }
         } else if model.phase == .ready || !conversationOn {
-            Text("Use both microphones only if you both agree.")
-        } else {
+            Text("Turn on only when both listeners agree.")
+        } else if model.changingConversation == nil && !model.requestingMicrophone {
             HStack {
                 Button(model.mix.muted ? "Unmute voices" : "Mute voices") { model.setMuted(!model.mix.muted) }
                 if !model.mix.muted { Text("Microphones stay on.") }
@@ -288,19 +308,38 @@ private extension ListeningContent {
 }
 
 private extension ListeningContent {
-    var actionControls: some View {
-        TrackTwoAction(title: actionTitle, prominent: model.phase == .ready) {
-            switch model.phase {
-            case .ready: model.start()
-            case .preparing, .listening: model.stop()
-            case .finished: model.dismissPanel?()
+    @ViewBuilder var actionControls: some View {
+        if model.source == .macAudio && (model.phase == .listening || (transitioning && model.phase != .preparing)) {
+            let instruction = Text("Pause your player before stopping.\nSound may return to speakers.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            let button = Button(actionTitle) { model.stop() }
+                .controlSize(.large).disabled(model.stopped)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    instruction
+                    Spacer(minLength: 0)
+                    button.fixedSize()
+                }
+                VStack(alignment: .leading) {
+                    instruction
+                    button
+                }
             }
+        } else if !model.requiresNewerMacOS {
+            TrackTwoAction(title: actionTitle, prominent: model.phase == .ready) {
+                switch model.phase {
+                case .ready:
+                    if let startSharing = model.startSharing { startSharing() } else { model.start() }
+                case .preparing, .listening: model.stop()
+                case .finished: model.dismissPanel?()
+                }
+            }
+            .disabled(model.phase == .ready ? !model.canStart || invalidPair : transitioning)
         }
-        .disabled(model.phase == .ready ? (!model.canStart || invalidPair) : model.stopped && model.phase != .finished)
     }
 
     var actionTitle: String {
-        if transitioning { return "Stopping…" }
+        if transitioning { return model.phase == .preparing ? "Cancelling…" : "Stopping sharing…" }
         switch model.phase {
         case .ready:
             return "Start sharing"

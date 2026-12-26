@@ -2,9 +2,10 @@ import SwiftUI
 
 extension ListeningSetup {
     var waitingStatus: String {
-        if isMissing(1) || isMissing(2) { return "Headphones disconnected" }
-        if headsets.isEmpty { return "Waiting for headphones" }
-        if headsets.count == 1 { return "Waiting for another pair" }
+        if inventoryUnavailable { return "Couldn’t read headphones" }
+        if isMissing(1) || isMissing(2) { return "Headphones unavailable" }
+        if headsets.isEmpty { return "Connect your AirPods" }
+        if headsets.count == 1 { return "Connect a second pair" }
         return "Choose headphones"
     }
 }
@@ -14,7 +15,7 @@ struct HeadphoneGuidance: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(setup.reason).font(.body).foregroundStyle(.secondary)
+            Text(guidance).font(.body).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if setup.headsets.count < 2 {
                 TrackTwoAction(title: "Open Bluetooth Settings…", action: openBluetooth)
@@ -22,6 +23,16 @@ struct HeadphoneGuidance: View {
                 Button("Open Bluetooth Settings…", action: openBluetooth).buttonStyle(.link)
             }
         }
+    }
+
+    var guidance: String {
+        if setup.inventoryUnavailable { return "Track Two couldn’t read the headphone list. Check Bluetooth and try again." }
+        if setup.isMissing(1) || setup.isMissing(2) {
+            return "Reconnect the saved headphones or choose another available pair."
+        }
+        if setup.headsets.isEmpty { return "Connect two pairs of AirPods to this Mac." }
+        if setup.headsets.count == 1 { return "Connect another pair of AirPods to listen together." }
+        return setup.reason
     }
 
     private func openBluetooth() {
@@ -43,17 +54,22 @@ struct TrackTwoHome: View {
     let dismiss: () -> Void
     let quit: () -> Void
     var bluetooth: (() -> Void)?
+    var permissionPending: Bool = false
+    var review: (() -> Void)? = nil
+    var canShare = true
 
     private typealias Feedback = ListeningSelection.Feedback
 
     var status: String {
         switch mode {
-        case .idle: return setup.canContinue ? "Ready to listen" : setup.waitingStatus
+        case .idle: return setup.canContinue ? "Ready" : setup.waitingStatus
         case .stopped: return "Sharing stopped"
         case .blocked:
-            return message == Feedback.bluetoothPermission ? "Bluetooth access needed" : "Sharing could not start"
+            if message == Feedback.bluetoothPermission { return "Bluetooth access needed" }
+            if message == Feedback.microphonePermission { return "Conversation couldn’t start" }
+            return "Sharing couldn’t start"
         case .interrupted: return "Sharing interrupted"
-        case .resume: return "Ready to resume"
+        case .resume: return "Sharing stopped"
         case .retry: return "Sharing didn’t start"
         case .uncertain: return "Session status unknown"
         }
@@ -62,23 +78,51 @@ struct TrackTwoHome: View {
     var showsOutputWarning: Bool { mode == .interrupted || mode == .uncertain }
 
     var showsMessage: Bool {
-        !message.isEmpty && mode != .retry
-            && (setup.canContinue || (message != Feedback.reconnect && message != Feedback.ownership))
+        !message.isEmpty && (setup.canContinue || message != Feedback.reconnect)
+    }
+
+    private var details: String? {
+        if mode == .uncertain {
+            return "Track Two couldn’t confirm that it released both pairs."
+        }
+        if message == Feedback.microphonePermission {
+            return mode == .blocked
+                ? "Sharing hasn’t started. You can still share without Conversation."
+                : "Microphone access changed. Sharing is stopped."
+        }
+        if mode == .interrupted && message == Feedback.reconnect && setup.canContinue {
+            return "Both pairs are back. Sharing is still stopped."
+        }
+        if showsMessage { return message }
+        if !setup.canContinue && mode != .uncertain && !permissionPending {
+            return HeadphoneGuidance(setup: setup).guidance
+        }
+        return nil
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            TrackTwoHeader(status: status, state: mode.needsAttention ? .attention : .idle, settings: settings)
-            Divider()
-            HeadphoneIdentityRow(setup: setup, listener: 1, editable: mode != .uncertain)
-            Divider()
-            HeadphoneIdentityRow(setup: setup, listener: 2, editable: mode != .uncertain)
+        VStack(alignment: .leading, spacing: 12) {
+            TrackTwoHeader(status: status, state: mode.needsAttention ? .attention : .idle,
+                           settings: settings, subtitle: mode == .idle ? details : nil)
             Divider()
             if showsOutputWarning { outputWarning }
-            if showsMessage {
-                Text(message).font(.body).fixedSize(horizontal: false, vertical: true)
+            if mode != .idle, let details {
+                Text(details).font(.body).fixedSize(horizontal: false, vertical: true)
             }
+            let editable = mode != .uncertain && !permissionPending && !setup.canContinue
+            VStack(spacing: 8) {
+                HeadphoneIdentityRow(setup: setup, listener: 1, editable: editable, compact: true)
+                HeadphoneIdentityRow(setup: setup, listener: 2, editable: editable, compact: true)
+            }
+            if mode == .interrupted && setup.canContinue {
+                Label("Microphones off", systemImage: "mic").font(.body).foregroundStyle(.secondary)
+            }
+            if mode != .idle && !permissionPending { Divider() }
             actions
+            if mode != .uncertain && !permissionPending, let review {
+                Button("Back to Ready", action: review).buttonStyle(.link)
+                    .frame(maxWidth: .infinity)
+            }
         }
         .modifier(TrackTwoSurface())
         .onExitCommand(perform: dismiss)
@@ -91,8 +135,8 @@ struct TrackTwoHome: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Pause your player").font(.body.weight(.semibold))
                 Text(mode == .uncertain
-                    ? "Check your Mac’s sound output. Quit Track Two before trying again."
-                    : "It can keep playing through your Mac speakers.")
+                    ? "Sound may continue through your Mac speakers. Check your Mac’s sound output."
+                    : "Sound may continue through your Mac speakers.")
                     .font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -103,6 +147,9 @@ struct TrackTwoHome: View {
     @ViewBuilder private var actions: some View {
         if mode == .uncertain {
             TrackTwoAction(title: "Quit Track Two", action: quit)
+        } else if permissionPending {
+            Text("Respond to the Bluetooth request from macOS.")
+                .font(.callout).foregroundStyle(.secondary)
         } else if let bluetooth {
             TrackTwoAction(title: "Allow Bluetooth…", action: bluetooth)
         } else if message == Feedback.bluetoothPermission {
@@ -119,20 +166,18 @@ struct TrackTwoHome: View {
             }
             retryAfterPermission
         } else if !setup.canContinue {
-            HeadphoneGuidance(setup: setup)
-        } else if mode != .idle {
-            TrackTwoAction(title: mode == .stopped || mode == .resume ? "Open controls" : "Try again", action: open)
-            if message == Feedback.reconnect {
-                Button("Open Bluetooth Settings…") {
-                    TrackTwoPreferences.openSettings("com.apple.BluetoothSettings")
-                }.buttonStyle(.link)
+            TrackTwoAction(title: "Open Bluetooth Settings…") {
+                TrackTwoPreferences.openSettings("com.apple.BluetoothSettings")
             }
+        } else if mode != .idle && canShare {
+            TrackTwoStartHelp(duration: .standalone, alreadyWarned: showsOutputWarning)
+            TrackTwoAction(title: mode == .resume ? "Start sharing" : "Start sharing again", action: open)
         }
     }
 
     @ViewBuilder private var retryAfterPermission: some View {
-        if setup.canContinue {
-            Button("Open listening controls", action: open).buttonStyle(.link)
+        if setup.canContinue && canShare {
+            Button("Start sharing again", action: open).buttonStyle(.link)
                 .frame(maxWidth: .infinity)
         }
     }

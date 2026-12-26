@@ -28,6 +28,7 @@ extension Controller {
                 case .laboratory: "1"
                 case .trackTwo: "0"
                 }
+                config.activates = diagnostics == "1"
                 config.environment = [ListeningSelection.diagnosticsKey: diagnostics]
             } else if store.request.command == "bluetooth-authorize", case .trackTwo = self {
                 config.environment = [ListeningSelection.diagnosticsKey: "0"]

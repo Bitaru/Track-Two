@@ -5,53 +5,6 @@ import Testing
 
 @testable import LabControl
 
-private func t61PairDevices(_ address: String, _ id: UInt32) -> [Endpoint] {
-    [
-        Endpoint(uid: address + ":input", deviceID: id, name: "Headphones",
-                 transport: kAudioDeviceTransportTypeBluetooth, inputChannels: 1, outputChannels: 0),
-        Endpoint(uid: address + ":output", deviceID: id + 1, name: "Headphones",
-                 transport: kAudioDeviceTransportTypeBluetooth, inputChannels: 0, outputChannels: 2)
-    ]
-}
-
-@Test @MainActor func t61ReadyPairGuardRevalidatesAndRejectsLateApproval() throws {
-    let first = t61PairDevices("AA-BB-CC-00-00-01", 10)
-    let second = t61PairDevices("AA-BB-CC-00-00-02", 20)
-    var devices = first + second
-    let setup = ListeningSetup(loadInventory: { devices })
-    let original = try #require(setup.selection())
-    let guardPair = TrackTwoPairGuard(setup: setup, original: original)
-    let model = ListeningModel(nameA: "A", nameB: "B", microphoneStatus: .authorized, macAudioAvailable: true)
-    model.validateStart = { guardPair.approvalAllowed() }
-    model.conversation = true
-
-    devices = first
-    setup.refresh()
-    #expect(ListeningPanel.State.status(for: model, popoverShown: true, validPair: setup.canContinue)
-        .description.contains("Choose headphones"))
-    model.start()
-    #expect(model.approved == nil && model.phase == .ready)
-    #expect(!guardPair.approvalAllowed() && guardPair.replacement() == nil)
-
-    devices = first + second
-    setup.refresh()
-    #expect(guardPair.approvalAllowed())
-    #expect(ListeningPanel.State.status(for: model, popoverShown: true, validPair: setup.canContinue)
-        .description.contains("Ready"))
-    setup.swap()
-    let replacement = try #require(guardPair.replacement())
-    #expect(TrackTwoPair(replacement) != TrackTwoPair(original))
-    let replacementGuard = TrackTwoPairGuard(setup: setup, original: replacement)
-    #expect(replacementGuard.approvalAllowed())
-    model.start()
-    #expect(model.approved == nil && model.phase == .ready)
-
-    setup.swap()
-    model.stop()
-    model.start()
-    #expect(model.approved == nil && model.stopped)
-}
-
 @Test @MainActor func t60ListeningIndependentMix() {
     let model = ListeningModel(nameA: "A", nameB: "B", microphoneStatus: .authorized)
     model.setMovieA(0.2)
@@ -185,7 +138,7 @@ private func t61PairDevices(_ address: String, _ id: UInt32) -> [Endpoint] {
 }
 
 @Test func t60TrackTwoExitCancelsPendingAndRejectsLateCallbacks() {
-    for reason in [TrackTwoSession.Exit.stop, .changePair, .sleep, .quit, .permissionLost, .updates] {
+    for reason in [TrackTwoSession.Exit.stop, .sleep, .quit, .permissionLost] {
         var session = TrackTwoSession()
         session.started(at: 0, duration: .trial)
         let accepted = session.request(true, current: false, allowed: true)

@@ -10,10 +10,11 @@ public enum ListeningSelection {
 
     enum Feedback {
         static let reconnect = "Reconnect the selected headsets in Bluetooth and try again."
-        static let ownership = "Your Mac could not switch audio to both pairs of AirPods. "
+        static let ownership = "Your Mac could not switch audio to both pairs of headphones. "
             + "Pause playback on other devices. In Control Center > Sound, select one pair and try again."
         static let bluetoothPermission = "Track Two needs Bluetooth access to bring your headphones back to this Mac."
         static let microphonePermission = "Microphone access is not authorized for conversation."
+        static let conversationUnavailable = "Conversation requires two pairs of AirPods."
         static let audioPermission = "Allow Track Two to record system audio in System Settings > Privacy & Security."
         static let busy = "A selected headset is busy. Pause other playback before starting again."
         static let routeUnavailable = "Track Two cannot safely route audio to both pairs. "
@@ -34,7 +35,8 @@ public enum ListeningSelection {
         static let invalidInput = "Mac audio input is invalid. Check the selected audio and start a new session."
         static let invalidClock = "Mac audio timing is invalid. Restart the app and start a new session."
         static let approved = [
-            reconnect, ownership, bluetoothPermission, microphonePermission, audioPermission, busy, routeUnavailable, unsafe,
+            reconnect, ownership, bluetoothPermission, microphonePermission, conversationUnavailable, audioPermission,
+            busy, routeUnavailable, unsafe,
             cleanup, formatChanged, unavailable, stalled, timeout, silent, invalidInput, invalidClock,
             Controller.listenReleaseFailure
         ]

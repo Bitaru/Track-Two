@@ -144,7 +144,7 @@ struct TrackTwoReceipt: Codable {
 
     private func changeConversation(_ enabled: Bool) {
         guard let panel, panel.model.phase == .listening, !panel.model.stopped,
-              let choice = panel.model.approved else { return }
+              !enabled || panel.model.supportsConversation, let choice = panel.model.approved else { return }
         if enabled {
             refreshAccess()
             if !panel.model.microphoneAllowed {

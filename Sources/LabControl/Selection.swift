@@ -1,3 +1,5 @@
+import ConversationCore
+
 public struct Endpoint: Codable, Equatable, Sendable {
     public let uid: String
     public let deviceID: UInt32
@@ -5,6 +7,7 @@ public struct Endpoint: Codable, Equatable, Sendable {
     public let transport: UInt32
     public let inputChannels: Int
     public let outputChannels: Int
+    public internal(set) var headsetFamily: HeadsetFamily?
 }
 
 public struct Selection: Decodable, Sendable {

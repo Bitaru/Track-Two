@@ -72,6 +72,7 @@ private struct ListeningContent: View {
 
     private var conversationStatus: String {
         if transitioning { return "Closing audio…" }
+        if !model.supportsConversation { return "Requires two pairs of AirPods." }
         if model.requestingMicrophone { return "Respond to the microphone request from macOS." }
         if let change = model.changingConversation { return change ? "Starting microphones…" : "Stopping microphones…" }
         switch model.phase {
@@ -243,7 +244,8 @@ private extension ListeningContent {
                 Toggle("Conversation", isOn: Binding(get: { conversationOn }, set: setConversation))
                     .labelsHidden().toggleStyle(.switch)
                     .tint(.accentColor)
-                    .disabled(invalidPair || model.stopped || model.requestingMicrophone || model.changingConversation != nil || needsMicrophoneSettings
+                    .disabled(!model.supportsConversation || invalidPair || model.stopped
+                        || model.requestingMicrophone || model.changingConversation != nil || needsMicrophoneSettings
                         || model.requiresNewerMacOS
                         || model.microphoneStatus == .restricted
                         || model.phase == .preparing || model.phase == .finished
@@ -254,7 +256,8 @@ private extension ListeningContent {
                     .buttonStyle(.link)
                     .padding(.leading, 32)
             }
-            if !model.stopped && !model.requestingMicrophone && (model.phase == .ready || model.phase == .listening) {
+            if model.supportsConversation && !model.stopped && !model.requestingMicrophone
+                && (model.phase == .ready || model.phase == .listening) {
                 conversationHelp
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -293,6 +296,7 @@ private extension ListeningContent {
     }
 
     func setConversation(_ enabled: Bool) {
+        guard model.supportsConversation else { return }
         if model.phase == .listening {
             model.changeConversation?(enabled)
             return

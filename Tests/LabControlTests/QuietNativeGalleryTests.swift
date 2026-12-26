@@ -4,6 +4,23 @@ import SwiftUI
 import Testing
 @testable import LabControl
 
+@Test @MainActor func t62QuietNativePlaybackOnlyGallery() throws {
+    guard let path = ProcessInfo.processInfo.environment["INTERCOM_UI_SNAPSHOT_DIR"], !path.isEmpty else { return }
+    let output = URL(fileURLWithPath: path, isDirectory: true)
+    var devices = t61Devices(["Alex’s AirPods Pro", "MOMENTUM 4"])
+    devices[3].headsetFamily = .other
+    let setup = ListeningSetup(loadInventory: { devices })
+    let model = ListeningModel(nameA: try #require(setup.firstChoice?.name),
+                               nameB: try #require(setup.secondChoice?.name), microphoneStatus: .denied,
+                               supportsConversation: setup.supportsConversation)
+    try quietNativeCapture(ListeningView(model: model, setup: setup), id: "mixed-ready",
+                           appearance: .aqua, suffix: "light", output: output)
+    model.start()
+    model.phase = .listening
+    try quietNativeCapture(ListeningView(model: model, setup: nil), id: "mixed-listening",
+                           appearance: .darkAqua, suffix: "dark", output: output)
+}
+
 @Test @MainActor func t62QuietNativeGallery() throws {
     guard let path = ProcessInfo.processInfo.environment["INTERCOM_UI_SNAPSHOT_DIR"], !path.isEmpty else { return }
     let output = URL(fileURLWithPath: path, isDirectory: true)

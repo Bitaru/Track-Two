@@ -20,9 +20,11 @@ struct ListeningChoice: Sendable {
     enum Phase { case ready, preparing, listening, finished }
     private(set) var nameA: String
     private(set) var nameB: String
+    let supportsConversation: Bool
     @Published var microphoneStatus: PermissionSnapshot.Status
-    var microphoneAllowed: Bool { microphoneStatus == .authorized }
+    var microphoneAllowed: Bool { supportsConversation && microphoneStatus == .authorized }
     var microphoneInstruction: String? {
+        guard supportsConversation else { return nil }
         switch microphoneStatus {
         case .notDetermined: return "Allow microphone access to use Conversation."
         case .denied:
@@ -91,13 +93,14 @@ struct ListeningChoice: Sendable {
             return false
         }(),
         maximumDuration: ListeningDuration = .thirtyMinutes,
-        pairKey: String? = nil, diagnostics: Bool = false
+        pairKey: String? = nil, diagnostics: Bool = false, supportsConversation: Bool = true
     ) {
         self.nameA = nameA
         self.nameB = nameB
         self.microphoneStatus = microphoneStatus
         self.macAudioAvailable = macAudioAvailable
         self.diagnostics = diagnostics
+        self.supportsConversation = supportsConversation
         let limit = diagnostics
             ? (maximumDuration.rawValue <= ListeningDuration.thirtyMinutes.rawValue ? maximumDuration : .thirtyMinutes)
             : (maximumDuration == .standalone ? .standalone : .trial)
@@ -202,7 +205,8 @@ struct ListeningChoice: Sendable {
     }
 
     func reconfigure(_ choice: ListeningChoice) {
-        guard !stopped, approved != nil, phase == .preparing || phase == .listening else { return }
+        guard !stopped, approved != nil, phase == .preparing || phase == .listening,
+              !choice.conversation || supportsConversation else { return }
         approved = choice
         conversation = choice.conversation
         setMuted(false)

@@ -1,3 +1,4 @@
+import ConversationCore
 import CoreAudio
 import Foundation
 import RealtimeCore
@@ -338,6 +339,16 @@ func recoveryInventory(selected: [Endpoint]) throws -> [Endpoint] {
     }
 }
 
+extension HeadsetFamily {
+    init?(modelUID: String) {
+        // Core Audio Bluetooth model UIDs are hexadecimal product then vendor, not the user-editable name.
+        let fields = modelUID.split(maxSplits: 2, whereSeparator: \.isWhitespace)
+        guard fields.count == 2, let product = UInt16(fields[0], radix: 16),
+              let vendor = UInt16(fields[1], radix: 16) else { return nil }
+        self.init(bluetoothVendor: vendor, product: product)
+    }
+}
+
 public func inventory() throws -> [Endpoint] {
     let devices = Property(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDevices)
     return try devices.read { storage, bytes in
@@ -349,13 +360,18 @@ public func inventory() throws -> [Endpoint] {
         return try ids.map { id in
             let transport = Property(id, kAudioDevicePropertyTransportType)
             let streams = kAudioDevicePropertyStreamConfiguration
-            return try Endpoint(
+            var endpoint = try Endpoint(
                 uid: Property(id, kAudioDevicePropertyDeviceUID).string(), deviceID: id,
                 name: Property(id, kAudioObjectPropertyName).string(),
                 transport: transport.scalar(UInt32.self),
                 inputChannels: Property(id, streams, kAudioDevicePropertyScopeInput).channels(),
                 outputChannels: Property(id, streams, kAudioDevicePropertyScopeOutput).channels()
             )
+            if endpoint.isBluetooth, endpoint.outputChannels > 0,
+               let model = try? Property(id, kAudioDevicePropertyModelUID).string() {
+                endpoint.headsetFamily = HeadsetFamily(modelUID: model)
+            }
+            return endpoint
         }.sorted { $0.uid < $1.uid }
     }
 }

@@ -15,7 +15,8 @@ import Foundation
 
     func request(for model: ListeningModel, isCurrent: @escaping () -> Bool,
                  resolved: @escaping (Bool) -> Void) {
-        guard task == nil, !model.stopped, model.microphoneStatus == .notDetermined else { return }
+        guard task == nil, !model.stopped, model.supportsConversation,
+              model.microphoneStatus == .notDetermined else { return }
         self.model = model
         model.requestingMicrophone = true
         task = Task { [weak self, weak model] in

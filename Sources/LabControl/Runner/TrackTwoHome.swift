@@ -4,7 +4,7 @@ extension ListeningSetup {
     var waitingStatus: String {
         if inventoryUnavailable { return "Couldn’t read headphones" }
         if isMissing(1) || isMissing(2) { return "Headphones unavailable" }
-        if headsets.isEmpty { return "Connect your AirPods" }
+        if headsets.isEmpty { return "Connect your headphones" }
         if headsets.count == 1 { return "Connect a second pair" }
         return "Choose headphones"
     }
@@ -30,8 +30,6 @@ struct HeadphoneGuidance: View {
         if setup.isMissing(1) || setup.isMissing(2) {
             return "Reconnect the saved headphones or choose another available pair."
         }
-        if setup.headsets.isEmpty { return "Connect two pairs of AirPods to this Mac." }
-        if setup.headsets.count == 1 { return "Connect another pair of AirPods to listen together." }
         return setup.reason
     }
 

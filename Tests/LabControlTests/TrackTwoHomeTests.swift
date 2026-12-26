@@ -13,7 +13,8 @@ func t61Devices(_ names: [String]) -> [Endpoint] {
             Endpoint(uid: address + ":input", deviceID: base, name: name,
                      transport: kAudioDeviceTransportTypeBluetooth, inputChannels: 1, outputChannels: 0),
             Endpoint(uid: address + ":output", deviceID: base + 1, name: name,
-                     transport: kAudioDeviceTransportTypeBluetooth, inputChannels: 0, outputChannels: 2)
+                     transport: kAudioDeviceTransportTypeBluetooth, inputChannels: 0, outputChannels: 2,
+                     headsetFamily: .airPods)
         ]
     }
 }
@@ -54,7 +55,7 @@ var t61SnapshotIcon: URL? {
                              open: {}, settings: {}, dismiss: {}, quit: {})
     let missing = TrackTwoHome(mode: .idle, setup: t61MissingSetup(), message: "",
                                open: {}, settings: {}, dismiss: {}, quit: {})
-    #expect(empty.status == "Connect your AirPods")
+    #expect(empty.status == "Connect your headphones")
     #expect(one.status == "Connect a second pair")
     #expect(three.status == "Choose headphones")
     #expect(missing.status == "Headphones unavailable")

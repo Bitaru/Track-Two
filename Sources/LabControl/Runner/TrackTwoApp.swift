@@ -190,7 +190,8 @@ import SwiftUI
             notices?.resolved()
         }
         let pair = setup.canContinue ? assigned : nil
-        guard pair != selection else { return }
+        let supportsConversation = setup.supportsConversation
+        guard pair != selection || supportsConversation != (model?.supportsConversation ?? false) else { return }
         microphone.cancel()
         selection = pair
         guard let pair, let first = setup.firstChoice, let second = setup.secondChoice else {
@@ -201,7 +202,8 @@ import SwiftUI
         }
         let model = ListeningModel(nameA: setup.label(for: first), nameB: setup.label(for: second),
                                    microphoneStatus: permissionStatus(), defaults: defaults,
-                                   maximumDuration: .standalone, pairKey: RunStore.digest(pair))
+                                   maximumDuration: .standalone, pairKey: RunStore.digest(pair),
+                                   supportsConversation: supportsConversation)
         model.openSettings = { [weak self] in self?.showSettings() }
         model.dismissPanel = { [weak self] in self?.dismiss() }
         model.startSharing = { [weak self] in self?.startSharing() }
@@ -230,7 +232,7 @@ import SwiftUI
     }
 
     func requestConversation(_ enabled: Bool) {
-        guard let model, !model.stopped, !quitting,
+        guard let model, !model.stopped, !quitting, !enabled || model.supportsConversation,
               mode == .idle, model.phase == .ready || model.phase == .listening else { return }
         if !enabled && model.requestingMicrophone {
             cancelMicrophoneRequest()

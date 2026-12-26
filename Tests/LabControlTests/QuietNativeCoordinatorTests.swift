@@ -92,6 +92,51 @@ import Testing
     try #require(condition(), sourceLocation: source)
 }
 
+@Test(arguments: [[1], [3], [1, 3]])
+@MainActor func t62PlaybackOnlyPairsNeverRequestAMicrophone(otherOutputs: [Int]) async throws {
+    let fixture = try QuietNativeFixture()
+    defer { fixture.cleanUp() }
+    // Even headphones named "AirPods" may not be AirPods.
+    for index in otherOutputs { fixture.devices[index].headsetFamily = .other }
+    let app = fixture.app
+    let model = try #require(app.model)
+    #expect(model.canStart && !model.supportsConversation && model.microphoneInstruction == nil)
+    app.requestConversation(true)
+    #expect(!model.requestingMicrophone && !model.conversation)
+    app.startSharing()
+    try await awaitNativeState { fixture.worker.channel != nil }
+    #expect(fixture.worker.requests.first?.start.conversation == false)
+    try fixture.worker.update()
+    try await awaitNativeState { model.phase == .listening }
+    app.requestConversation(true)
+    #expect(model.approved?.conversation == false && model.changingConversation == nil)
+    #expect(fixture.worker.channel?.readCommand()?.mode == nil && fixture.permission.asks == 0)
+    try fixture.worker.finish(.cancelled, reason: "Cancelled", started: true)
+    try await awaitNativeState { model.canStart }
+}
+
+@Test @MainActor func t62ConversationRevalidatesOnlySelectedModelsAtStart() throws {
+    let fixture = try QuietNativeFixture()
+    defer { fixture.cleanUp() }
+    fixture.permission.status = .authorized
+    fixture.devices = t61Devices(["First", "Second", "Other"])
+    fixture.devices[5].headsetFamily = .other
+    let app = fixture.app
+    let choices = app.setup.headsets
+    app.setup.select(try #require(choices.first { $0.name == "First" }), for: 1)
+    app.setup.select(try #require(choices.first { $0.name == "Second" }), for: 2)
+    app.requestConversation(true)
+    #expect(app.model?.conversation == true)
+    fixture.devices[3].headsetFamily = nil
+    app.startSharing()
+    #expect(fixture.worker.requests.isEmpty)
+    let playback = try #require(app.model)
+    #expect(playback.canStart && !playback.microphoneAllowed && !playback.conversation)
+    fixture.devices[3].headsetFamily = .airPods
+    app.setup.refresh()
+    #expect(app.model?.microphoneAllowed == true && app.model?.conversation == false)
+}
+
 @Test @MainActor func t62QuietNativeReadyStartAndConfirmedStop() async throws {
     let fixture = try QuietNativeFixture()
     defer { fixture.cleanUp() }
@@ -331,7 +376,7 @@ import Testing
     try await awaitNativeState { model.canStart }
 }
 
-@Test(arguments: ["grant", "deny", "cancel before worker polls", "stop"])
+@Test(arguments: ["grant", "deny", "cancel before worker polls", "stop", "playback only"])
 @MainActor func t62QuietNativeLivePermissionUsesTheCapturingWorker(outcome: String) async throws {
     let directory = TrackTwoRunDirectory.newURL()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -344,6 +389,7 @@ import Testing
     let permission = QuietNativePermission()
     let worker = try ListeningPanel.State(nameA: "First", nameB: "Second", microphoneStatus: .notDetermined,
                                           maximumDuration: .standalone, pairKey: store.request.configHash,
+                                          supportsConversation: outcome != "playback only",
                                           start: start, channel: channel,
                                           actions: TrackTwoActions(read: permission.read, ask: permission.ask))
     defer { worker.close(); permission.respond(.unknown) }
@@ -354,6 +400,11 @@ import Testing
     let mode = TrackTwoSessionChannel.ModeRequest(id: UUID(), enabled: true)
     try channel.publishCommand(.init(mix: start.mix, mode: mode))
     worker.pump()
+    if outcome == "playback only" {
+        #expect(channel.readStatus()?.rejectedMode == mode.id)
+        #expect(permission.asks == 0 && !worker.model.requestingMicrophone && changes.isEmpty)
+        return
+    }
     try await awaitNativeState { permission.asks == 1 }
     #expect(changes.isEmpty && channel.readStatus()?.permissionRequest == mode.id)
 

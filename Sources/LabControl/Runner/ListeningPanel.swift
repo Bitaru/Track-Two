@@ -25,7 +25,7 @@ final class ListeningPanel: Sendable {
 
         init(
             nameA: String, nameB: String, microphoneStatus: PermissionSnapshot.Status,
-            maximumDuration: ListeningDuration, pairKey: String,
+            maximumDuration: ListeningDuration, pairKey: String, supportsConversation: Bool,
             start: TrackTwoStart?, channel: TrackTwoSessionChannel?,
             actions: TrackTwoActions = TrackTwoActions()
         ) throws {
@@ -37,7 +37,7 @@ final class ListeningPanel: Sendable {
                                    defaults: headless ? nil : .standard, maximumDuration: maximumDuration,
                                    pairKey: pairKey,
                                    diagnostics: ProcessInfo.processInfo.environment[ListeningSelection.diagnosticsKey]
-                                       == "1")
+                                       == "1", supportsConversation: supportsConversation)
             item = headless ? nil : NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
             super.init()
             actions.bind(self)
@@ -139,8 +139,8 @@ final class ListeningPanel: Sendable {
                 self.permissionRequest = nil
             }
             guard let mode = command.mode, mode.id != acknowledgedMode, mode.id != permissionRequest else { return }
-            if mode.enabled { model.microphoneStatus = actions.microphoneStatus() }
-            guard mode.enabled, model.microphoneStatus == .notDetermined,
+            if mode.enabled && model.supportsConversation { model.microphoneStatus = actions.microphoneStatus() }
+            guard mode.enabled, model.supportsConversation, model.microphoneStatus == .notDetermined,
                   model.phase == .listening, !model.stopped else {
                 resolve(mode)
                 return
@@ -212,7 +212,7 @@ final class ListeningPanel: Sendable {
 
     nonisolated init(
         nameA: String, nameB: String, microphoneStatus: PermissionSnapshot.Status,
-        maximumDuration: ListeningDuration, store: RunStore
+        maximumDuration: ListeningDuration, supportsConversation: Bool, store: RunStore
     ) throws {
         guard Thread.isMainThread else { throw Problem.mainThreadRequired }
         let start = store.request.trackTwoStart
@@ -221,7 +221,8 @@ final class ListeningPanel: Sendable {
         state = try MainActor.assumeIsolated {
             guard start != nil || !NSScreen.screens.isEmpty else { throw Problem.graphicalSessionUnavailable }
             return try State(nameA: nameA, nameB: nameB, microphoneStatus: microphoneStatus,
-                             maximumDuration: maximumDuration, pairKey: pairKey, start: start, channel: channel)
+                             maximumDuration: maximumDuration, pairKey: pairKey, supportsConversation: supportsConversation,
+                             start: start, channel: channel)
         }
     }
 

@@ -1,4 +1,5 @@
 import Combine
+import ConversationCore
 import Foundation
 
 @MainActor final class ListeningSetup: ObservableObject {
@@ -62,6 +63,9 @@ import Foundation
     var firstChoice: Headset? { choice(firstIdentity) }
     var secondChoice: Headset? { choice(secondIdentity) }
     var canContinue: Bool { firstChoice != nil && secondChoice != nil && firstIdentity != secondIdentity }
+    var supportsConversation: Bool {
+        HeadsetFamily.supportsConversation(firstChoice?.output.headsetFamily, secondChoice?.output.headsetFamily)
+    }
 
     var reason: String {
         if inventoryUnavailable { return state.feedback }
@@ -70,9 +74,9 @@ import Foundation
         }
         if isMissing(1) { return "Reconnect Listener 1’s headphones or pick another pair." }
         if isMissing(2) { return "Reconnect Listener 2’s headphones or pick another pair." }
-        if headsets.isEmpty { return "Connect two pairs of AirPods to this Mac." }
+        if headsets.isEmpty { return "Connect two pairs of Bluetooth headphones to this Mac." }
         if headsets.count == 1 && !canContinue {
-            return "Connect another pair of AirPods to listen together."
+            return "Connect another pair of headphones to listen together."
         }
         if !canContinue { return "Choose two different pairs from the headphone menus." }
         return ""
@@ -179,12 +183,8 @@ import Foundation
         guard canContinue, let firstIdentity, let secondIdentity else { return nil }
         do {
             let devices = try loadInventory()
-            let available = ListeningSelection.eligible(devices)
-            guard let first = available.first(where: { Identity($0) == firstIdentity }),
-                  let second = available.first(where: { Identity($0) == secondIdentity }) else {
-                update { apply(devices, to: &$0) }
-                return nil
-            }
+            update { apply(devices, to: &$0) }
+            guard let first = choice(firstIdentity), let second = choice(secondIdentity) else { return nil }
             let data = try ListeningSelection.selection(first, second, devices: devices)
             return data
         } catch {

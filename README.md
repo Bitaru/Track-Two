@@ -4,33 +4,47 @@
 
 # Track Two
 
-Watch a movie together on one Mac with two pairs of AirPods. Track Two lives in the menu bar and shares sound from your browser or player. You don’t have to choose an app or change where you watch.
+I made Track Two so we could watch movies together on long flights, sharing one Mac but wearing our own headphones. Half the fun is being able to ask “What else have we seen that actor in?” without pausing the movie or pulling out an earbud.
 
-Turn on **Conversation** to hear each other without taking off your AirPods. Each listener has separate controls for the Mac audio and partner’s voice they hear. **Lower media during speech** turns the movie down while you talk.
+Pick both pairs of Bluetooth headphones in Track Two’s menu bar panel and play the movie in your usual browser or player. You can each set your own volume. Track Two remembers both pairs and your levels for the flight home.
 
-**Only AirPods are supported right now.** We plan to support more headphones in the future. You’ll need a Mac with Apple silicon and macOS 14.2 or later.
+With **Conversation** on, you can hear each other through your AirPods. If the movie’s too loud for you to hear your partner, turn up **Partner’s voice** under *your* headphones. It won’t change what they hear.
 
-## Install and listen
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="Packaging/TrackTwoConversationDark.png">
+    <img src="Packaging/TrackTwoConversation.png" width="390" alt="Track Two sharing Mac audio with Alex’s AirPods Pro and Sam’s AirPods, with Conversation on and separate movie and voice volumes for each listener">
+  </picture>
+</p>
 
-Download the `.dmg` from [Releases](https://github.com/Bitaru/track-two/releases), drag **Track Two** into **Applications**, and open it. If there’s no release yet, [build from source](#build-from-source).
+## Which headphones work?
 
-1. Connect both pairs of AirPods to the same Mac. Pause your player.
-2. Click Track Two in the menu bar. Choose a different pair for each listener.
+**Conversation needs two pairs of AirPods for now.** If either of you uses non-Apple headphones, or Track Two can’t identify both pairs as AirPods, Conversation stays off. Neither microphone is used.
+
+Starting with Track Two 0.1.5, you can try sharing the movie audio with other Bluetooth headphones. Playback worked with AirPods and Sennheiser MOMENTUM 4 in our test. Support for non-Apple headphones is still experimental.
+
+## Before you fly
+
+You’ll need a Mac with Apple silicon and macOS 14.2 or later. [Download the latest release](https://github.com/Bitaru/track-two/releases/latest), open the `.dmg`, drag **Track Two** into **Applications**, and open it.
+
+1. Connect both pairs of headphones to the Mac. Leave the movie paused.
+2. Click Track Two in the menu bar and choose one pair for each person.
 3. Click **Start sharing**. Allow system audio access if macOS asks.
-4. When you see **Listening together**, start your movie. Turn on **Conversation** only if both listeners agree.
-5. Pause your player before you click **Stop sharing**. Sound can return to the Mac speakers.
+4. When you see **Listening together**, press play. If you both want to chat, turn on **Conversation**. You can also enable **Lower media during speech** to turn the movie down automatically when you talk.
 
-Ready stays available until you choose **Start sharing**. Closing the panel doesn’t stop active sharing. Once Track Two confirms Stop, the panel returns to Ready with your headphones and levels saved and Conversation off. Reconnecting headphones after an interruption doesn’t restart sharing.
+Try a few minutes of your movie before takeoff. Some protected videos play without sound. A session lasts up to three hours.
 
-A session lasts up to three hours. Some protected content may play without sound.
+You can close the panel while you watch. **Pause the movie before you click Stop sharing** so the sound doesn’t spill out of the Mac speakers. If a pair disconnects, reconnect it and start sharing again. Conversation stays off until you turn it back on.
 
-## Privacy and updates
+## What gets shared?
 
-Track Two shares **all Mac audio**, including calls and alerts. Conversation uses both headset microphones. Muting keeps the microphones active. Turn Conversation off to stop using them. Track Two may ask for Bluetooth access to reconnect your AirPods.
+Both of you hear **all Mac audio**, including calls and alerts. **Mute voices** silences the conversation but keeps both microphones on. Turn **Conversation** off to stop using them.
 
-Audio stays on your Mac. Track Two doesn’t record or upload it. The app saves the selected headphones and mix locally. It uses private temporary files for session status and diagnostics. If the app can’t confirm that a session ended, those files may remain on your Mac.
+Audio stays on your Mac. Track Two doesn’t record or upload it. It may ask for Bluetooth access to reconnect your headphones. It saves your headphone choices and volume levels locally. Private files used for session status and diagnostics can remain on your Mac if the app can’t confirm that sharing stopped.
 
-Official builds with automatic updates check GitHub daily and install updates when you quit. Stop sharing and open **Settings → Updates & Support** to change this or check now. If you have an older release without update controls, install an updated release manually once.
+## Updates
+
+Official builds with automatic updates check GitHub daily and install updates when you quit. To change this or check now, stop sharing and open **Settings → Updates & Support**. If your version doesn’t have update controls, download the latest release manually.
 
 ## Build from source
 
@@ -43,13 +57,13 @@ bash scripts/package.sh --local
 open ".local/Track Two.app"
 ```
 
-This builds the menu bar app for your Mac. You don’t need an Apple Developer account, signing keys, or headphones to build it. The local app has separate settings and no automatic updater. To rebuild, quit it, move `.local/Track Two.app` out of the way, and run the last two commands again.
+You don’t need an Apple Developer account, signing keys, or headphones to build the app. The local build has its own settings and doesn’t update automatically. To rebuild, quit it, move `.local/Track Two.app` out of the way, and run the last two commands again.
 
 ## Contributing
 
-For a bug, [open an issue](https://github.com/Bitaru/track-two/issues) with your macOS version, AirPods models, steps to reproduce, and what you expected. Omit names, device identifiers, recordings, and raw logs. Please report security issues privately, not in a public issue.
+Found a bug? [Open an issue](https://github.com/Bitaru/track-two/issues) with your macOS version, both headphone models, what you tried, and what happened. Leave out names, device identifiers, recordings, and raw logs. Please report security issues privately.
 
-For a change, fork the repository and open a focused pull request. Explain the behavior you changed and how you tested it. Add a regression test for bug fixes. These tests cover sharing, Conversation, and session recovery without using audio devices:
+For pull requests, explain what changed and how you tested it. Include a regression test for bug fixes. You can test sharing, Conversation, and session recovery without headphones:
 
 ```sh
 swift test -Xswiftc -DTRACK_TWO_BETA -Xswiftc -DTRACK_TWO_LOCAL --filter 't60|t61|t62'

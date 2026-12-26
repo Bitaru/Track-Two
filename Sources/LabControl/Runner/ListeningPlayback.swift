@@ -147,6 +147,9 @@ enum ListeningPlayback {
             var mode = choice
             while true {
                 guard !stop() else { throw IndependentCapture.Problem.cancelled }
+                if mode.conversation && !ListeningOperation.supportsConversation(current.endpoints) {
+                    throw ListeningOperation.Problem.conversationUnavailable
+                }
                 try ListeningOperation.checkPermission(mode, status: PermissionSnapshot.status)
                 var switching = false
                 do {

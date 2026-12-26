@@ -34,6 +34,7 @@ struct ListeningOperation {
 
     enum Problem: Error, Equatable {
         case noConsent, denied, changedRoutes, promptTimeout, busy, missingClip, invalidDuration
+        case conversationUnavailable
     }
 
     static func approve(
@@ -51,6 +52,10 @@ struct ListeningOperation {
     ) throws -> ListeningChoice? {
         guard now < deadline else { throw Problem.promptTimeout }
         return choice
+    }
+
+    static func supportsConversation(_ endpoints: [String: Endpoint]) -> Bool {
+        HeadsetFamily.supportsConversation(endpoints["aOutput"]?.headsetFamily, endpoints["bOutput"]?.headsetFamily)
     }
 
     static func checkPermission(_ choice: ListeningChoice, status: () throws -> PermissionSnapshot) throws {
@@ -117,12 +122,16 @@ struct ListeningOperation {
         }
         if timedOut() { return try finish(.timedOut, "Worker deadline expired.") }
         if cancelled() { return try finish(.cancelled, "Cancelled.") }
+        let supportsConversation = Self.supportsConversation(endpoints)
+        if store.request.trackTwoStart?.conversation == true && !supportsConversation {
+            return try finish(.pending, ListeningSelection.Feedback.conversationUnavailable)
+        }
         let panel: ListeningPanel
         do {
             panel = try ListeningPanel(nameA: ListeningSetup.label(for: first, among: pairs),
                                        nameB: ListeningSetup.label(for: second, among: pairs),
                                        microphoneStatus: permission.status, maximumDuration: maximumDuration,
-                                       store: store)
+                                       supportsConversation: supportsConversation, store: store)
         } catch {
             return try finish(.error, "The listening panel could not open.")
         }
@@ -176,6 +185,7 @@ struct ListeningOperation {
         let current = try selection.resolve(in: context.inventory())
         _ = try SilentRoutes.validateSelection(current)
         guard RecordingGate.sameRoutes(binding.endpoints, current) else { throw Problem.changedRoutes }
+        if choice.conversation && !Self.supportsConversation(current) { throw Problem.conversationUnavailable }
         guard !stopped(panel, context) else { throw IndependentCapture.Problem.cancelled }
         return try Self.begin(choice, microphoneAllowed: panel.microphoneAllowed,
                               maximumDuration: context.maximumDuration, idle: {
@@ -342,6 +352,7 @@ extension ListeningOperation {
         case Problem.changedRoutes: return (.pending, ListeningSelection.Feedback.reconnect)
         case Problem.promptTimeout: return (.timedOut, "Start was not selected within 90 seconds.")
         case Problem.denied: return (.pending, ListeningSelection.Feedback.microphonePermission)
+        case Problem.conversationUnavailable: return (.pending, ListeningSelection.Feedback.conversationUnavailable)
         case Problem.noConsent: return (.cancelled, "Listening was not approved.")
         case Problem.invalidDuration: return (.invalid, "The selected listening time is not allowed.")
         default: return nil

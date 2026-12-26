@@ -47,7 +47,7 @@ func drawBackground() throws {
 
     centeredText("Better together.", atY: 54,
                  font: .systemFont(ofSize: 30, weight: .bold), color: color(0.10, 0.19, 0.29))
-    centeredText("One Mac. Two pairs of AirPods. One shared moment.", atY: 85,
+    centeredText("One Mac. Two pairs of headphones. One shared moment.", atY: 85,
                  font: .systemFont(ofSize: 15, weight: .medium), color: color(0.31, 0.40, 0.49))
 
     let arrow = NSBezierPath()

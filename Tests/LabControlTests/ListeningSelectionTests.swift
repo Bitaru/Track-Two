@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import ConversationCore
 import CoreAudio
 import Foundation
 import Testing
@@ -13,6 +14,37 @@ private func headsetDevices(_ address: String, name: String, base: UInt32) -> [E
         Endpoint(uid: address + ":output", deviceID: base + 1, name: name,
                  transport: kAudioDeviceTransportTypeBluetooth, inputChannels: 0, outputChannels: 2)
     ]
+}
+
+@Test func t62ConversationUsesBluetoothModelNotJustAppleVendor() {
+    #expect(HeadsetFamily(modelUID: "200f 4c") == .airPods)
+    #expect(HeadsetFamily(modelUID: "2027 004C") == .airPods)
+    #expect(HeadsetFamily(modelUID: "200A 4C") == .airPods)
+    #expect(HeadsetFamily(modelUID: "2003 4c") == .other)
+    #expect(HeadsetFamily(modelUID: "200f 1234") == .other)
+    for model in ["", "AirPods Pro", "200f", "200f 4c extra", "200f xyz"] {
+        #expect(HeadsetFamily(modelUID: model) == nil)
+    }
+}
+
+@Test @MainActor func t62WorkerDeclinesConversationForMixedPairBeforeOpeningAudio() throws {
+    var devices = t61Devices(["AirPods", "MOMENTUM 4"])
+    devices[3].headsetFamily = .other
+    let setup = ListeningSetup(loadInventory: { devices })
+    let selection = try #require(setup.selection())
+    let directory = TrackTwoRunDirectory.newURL()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let store = try RunStore.create(directory: directory, command: "listen", selectionJSON: selection,
+                                    inventory: devices, build: Data("build".utf8),
+                                    durationSeconds: ListeningDuration.standalone.rawValue,
+                                    trackTwoStart: .init(conversation: true, mix: ListeningMix()))
+    let worker = ListeningOperation(store: store, permission: PermissionSnapshot.map(.authorized))
+    var result: (RunOutcome, String)?
+    _ = try worker.run(inventory: { devices }, timedOut: { false }, cancelled: { false },
+                       event: { _, _ in Issue.record("Unexpected audio preparation") },
+                       finish: { outcome, reason in result = (outcome, reason); return 0 })
+    #expect(result?.0 == .pending)
+    #expect(result?.1 == ListeningSelection.Feedback.conversationUnavailable)
 }
 
 @Test func t60HeadsetEligibilityAndDuplicates() {

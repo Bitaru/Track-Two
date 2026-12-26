@@ -1,21 +1,15 @@
-<p align="center">
-  <img src="Packaging/TrackTwo.png" width="112" height="112" alt="Track Two app icon">
-</p>
+# <img src="Packaging/TrackTwo.png" width="40" height="40" align="top" alt=""> Track Two
 
-# Track Two
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="Packaging/TrackTwoConversationDark.png">
+  <img align="right" src="Packaging/TrackTwoConversation.png" width="33%" alt="Track Two sharing Mac audio with Alex’s AirPods Pro and Sam’s AirPods, with Conversation on and separate movie and voice volumes for each listener">
+</picture>
 
 I made Track Two so we could watch movies together on long flights, sharing one Mac but wearing our own headphones. Half the fun is being able to ask “What else have we seen that actor in?” without pausing the movie or pulling out an earbud.
 
 Pick both pairs of Bluetooth headphones in Track Two’s menu bar panel and play the movie in your usual browser or player. You can each set your own volume. Track Two remembers both pairs and your levels for the flight home.
 
-With **Conversation** on, you can hear each other through your AirPods. If the movie’s too loud for you to hear your partner, turn up **Partner’s voice** under *your* headphones. It won’t change what they hear.
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="Packaging/TrackTwoConversationDark.png">
-    <img src="Packaging/TrackTwoConversation.png" width="390" alt="Track Two sharing Mac audio with Alex’s AirPods Pro and Sam’s AirPods, with Conversation on and separate movie and voice volumes for each listener">
-  </picture>
-</p>
+With **Conversation** on, you can hear each other through your AirPods. If the movie’s too loud for you to hear your partner, turn up **Partner’s voice** under *your* headphones. It won’t change what they hear.<br clear="right">
 
 ## Which headphones work?
 
